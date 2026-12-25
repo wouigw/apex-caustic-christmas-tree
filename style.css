@@ -1,0 +1,450 @@
+:root {
+  --bg-deep: #07111a;
+  --glass: rgba(8, 17, 25, 0.78);
+  --border: rgba(255, 255, 255, 0.14);
+  --border-glow: rgba(143, 255, 56, 0.38);
+  --text: #f3f7f2;
+  --text-dim: rgba(226, 236, 228, 0.7);
+  --nox: #91ff38;
+  --nox-soft: rgba(145, 255, 56, 0.18);
+  --gold: #f6c95e;
+  --radius-pill: 999px;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-deep);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#scene-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+#scene-canvas:active {
+  cursor: grabbing;
+}
+
+/* Apex-style peripheral toxic green gas vignette */
+.gas-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(130, 230, 40, 0.0) 32%,
+    rgba(105, 198, 28, 0.22) 68%,
+    rgba(64, 138, 18, 0.56) 100%
+  );
+  transition: opacity 0.14s ease-out;
+}
+
+/* Title badge */
+.brand-badge {
+  position: fixed;
+  top: 18px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 16px 10px 12px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.brand-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--nox);
+  box-shadow: 0 0 12px var(--nox), 0 0 24px rgba(145, 255, 56, 0.55);
+  animation: nox-pulse 2.4s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes nox-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  50% { transform: scale(1.22); opacity: 1; }
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+
+.brand-sub {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold);
+  opacity: 0.85;
+  margin-top: 2px;
+}
+
+/* Interaction hint */
+.hint-pill {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+  z-index: 10;
+  transition: opacity 0.6s ease;
+}
+
+.hint-pill.faded {
+  opacity: 0.48;
+}
+
+/* Toast notification */
+.toast {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  padding: 9px 18px;
+  border-radius: var(--radius-pill);
+  background: rgba(12, 26, 20, 0.88);
+  border: 1px solid var(--border-glow);
+  color: var(--nox);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 18px rgba(145, 255, 56, 0.18);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  z-index: 25;
+  white-space: nowrap;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Minimal single-row control dock */
+.control-dock {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 8px 12px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  z-index: 15;
+}
+
+.dock-divider {
+  width: 1px;
+  height: 22px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.ctrl-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.ctrl-btn:active {
+  transform: scale(0.95);
+}
+
+/* Non-pausable Jingle Bells music badge */
+.ctrl-btn.music-pill {
+  background: linear-gradient(135deg, rgba(224, 70, 70, 0.85), rgba(186, 42, 42, 0.85));
+  border-color: rgba(255, 200, 140, 0.42);
+  box-shadow: 0 4px 16px rgba(224, 70, 70, 0.28);
+  animation: invite-glow 2.4s ease-in-out infinite;
+}
+
+.ctrl-btn.music-pill.playing {
+  background: linear-gradient(135deg, rgba(246, 201, 94, 0.94), rgba(214, 152, 42, 0.94));
+  color: #1b1407;
+  border-color: rgba(255, 236, 179, 0.72);
+  box-shadow: 0 0 18px rgba(246, 201, 94, 0.38);
+  font-weight: 600;
+  animation: none;
+  cursor: default;
+}
+
+.ctrl-btn.music-pill.playing:active {
+  transform: none;
+}
+
+@keyframes invite-glow {
+  0%, 100% { box-shadow: 0 4px 16px rgba(224, 70, 70, 0.28); }
+  50% { box-shadow: 0 4px 22px rgba(246, 201, 94, 0.55); }
+}
+
+.eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.eq-bars i {
+  display: block;
+  width: 2.5px;
+  height: 5px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.75;
+}
+
+.music-pill.playing .eq-bars i {
+  opacity: 1;
+  animation: eq-bounce 0.85s ease-in-out infinite;
+}
+
+.music-pill.playing .eq-bars i:nth-child(2) {
+  animation-delay: 0.22s;
+}
+
+.music-pill.playing .eq-bars i:nth-child(3) {
+  animation-delay: 0.44s;
+}
+
+@keyframes eq-bounce {
+  0%, 100% { height: 4px; }
+  50% { height: 12px; }
+}
+
+.ctrl-btn.active {
+  background: var(--nox-soft);
+  border-color: rgba(145, 255, 56, 0.52);
+  color: #e9ffd1;
+  box-shadow: 0 0 14px rgba(145, 255, 56, 0.16);
+}
+
+/* Center elevated Apex Caustic Ultimate button [Z] */
+.ult-btn {
+  appearance: none;
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin: -22px 6px -6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.16s ease, filter 0.18s ease;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(214, 245, 48, 0.42));
+}
+
+.ult-btn img {
+  width: 66px;
+  height: 62px;
+  object-fit: contain;
+  pointer-events: none;
+  position: relative;
+  z-index: 2;
+  animation: ult-idle-breathe 2.6s ease-in-out infinite;
+}
+
+.ult-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(218, 255, 48, 0.26) 0%, rgba(145, 255, 56, 0.0) 68%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ult-btn:hover {
+  transform: translateY(-3px) scale(1.07);
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 22px rgba(224, 255, 64, 0.85));
+}
+
+.ult-btn:active {
+  transform: translateY(0) scale(0.95);
+}
+
+.ult-key {
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  min-width: 19px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(242, 246, 240, 0.96);
+  color: #161a14;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 17px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.ult-btn.casting {
+  filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 26px rgba(145, 255, 56, 0.98));
+  cursor: wait;
+}
+
+.ult-btn.casting img {
+  animation: ult-cast-pulse 0.39s ease-in-out infinite alternate;
+}
+
+.ult-btn.casting .ult-ring {
+  border: 2px solid rgba(155, 255, 56, 0.85);
+  box-shadow: 0 0 18px rgba(145, 255, 56, 0.75);
+  animation: ult-ring-spin 0.9s linear infinite;
+}
+
+.ult-btn.casting .ult-key {
+  background: #a4ff3d;
+  color: #0e1a08;
+}
+
+@keyframes ult-idle-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045); }
+}
+
+@keyframes ult-cast-pulse {
+  from { transform: scale(0.96) rotate(-2deg); }
+  to { transform: scale(1.08) rotate(2deg); }
+}
+
+@keyframes ult-ring-spin {
+  from { transform: scale(0.95); opacity: 0.9; }
+  50% { transform: scale(1.16); opacity: 0.45; }
+  to { transform: scale(0.95); opacity: 0.9; }
+}
+
+.music-pill.ult-paused {
+  opacity: 0.7;
+  filter: grayscale(0.25);
+}
+
+.music-pill.ult-paused .eq-bars i {
+  animation: none !important;
+  height: 3px !important;
+}
+
+.ctrl-btn.nox-btn {
+  background: rgba(145, 255, 56, 0.14);
+  border-color: rgba(145, 255, 56, 0.45);
+  color: #c8ff8c;
+}
+
+.ctrl-btn.nox-btn:hover {
+  background: rgba(145, 255, 56, 0.25);
+  border-color: var(--nox);
+  box-shadow: 0 0 18px rgba(145, 255, 56, 0.3);
+}
+
+@media (max-width: 640px) {
+  .brand-badge {
+    top: 12px;
+    left: 12px;
+    padding: 8px 13px 8px 10px;
+  }
+  .brand-title { font-size: 13.5px; }
+  .hint-pill { display: none; }
+  .control-dock {
+    bottom: 12px;
+    padding: 7px 9px;
+    gap: 5px;
+  }
+  .ctrl-btn {
+    height: 34px;
+    font-size: 12px;
+    padding: 0 10px;
+  }
+  .ult-btn {
+    width: 56px;
+    height: 56px;
+    margin: -16px 3px -4px;
+  }
+  .ult-btn img {
+    width: 54px;
+    height: 50px;
+  }
+}

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Apex 屁罐圣诞树 — Nox Holiday Edition</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="scene-canvas" aria-label="Apex 屁罐圣诞树 3D 互动场景"></canvas>
+  <div class="gas-vignette" id="gas-vignette" aria-hidden="true"></div>
+
+  <!-- Brand title badge -->
+  <div class="brand-badge">
+    <div class="brand-dot" aria-hidden="true"></div>
+    <div class="brand-text">
+      <div class="brand-title">Apex 屁罐圣诞树</div>
+      <div class="brand-sub">Nox Gas Holiday Tree</div>
+    </div>
+  </div>
+
+  <!-- Interaction hint -->
+  <div class="hint-pill" id="hint-pill">拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · 按 Z 放绝招</div>
+
+  <!-- Toast feedback -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Bottom glass control dock with center Caustic Ultimate [Z] -->
+  <div class="control-dock" id="control-dock">
+    <!-- Left side: Music (Jingle Bells, no manual pause) + Auto-rotate -->
+    <button class="ctrl-btn music-pill" id="btn-music" type="button" title="铃儿响叮当循环播放（不支持手动暂停）">
+      <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="music-label">铃儿响叮当</span>
+    </button>
+    <button class="ctrl-btn active" id="btn-autorotate" type="button" title="开启/关闭自动旋转 (快捷键 Space)">
+      <span>🔄</span>
+      <span>自动</span>
+    </button>
+
+    <!-- Center: Apex Caustic Ultimate icon [Z] -->
+    <button class="ult-btn" id="btn-ult" type="button" aria-label="终极绝招：屁罐合唱铃儿响叮当 (快捷键 Z)" title="终极绝招：暂停BGM → 大爆毒气 → 屁罐依次喷出铃儿响叮当！ (Z)">
+      <span class="ult-ring" aria-hidden="true"></span>
+      <img id="ult-icon-img" src="assets/ult_icon.png" alt="侵蚀大招图标" draggable="false" />
+      <span class="ult-key" aria-hidden="true">Z</span>
+    </button>
+
+    <!-- Right side: Flick spin + Quick gas -->
+    <button class="ctrl-btn" id="btn-flick" type="button" title="猛转一下，看屁罐甩飞抖动！">
+      <span>💨</span>
+      <span>猛转</span>
+    </button>
+    <button class="ctrl-btn nox-btn" id="btn-gas" type="button" title="触发全树屁罐放毒气并剧烈抖动 (快捷键 G)">
+      <span>☢</span>
+      <span>放毒气</span>
+    </button>
+  </div>
+
+  <!-- Local offline-compatible scripts (works cleanly over file:// AND http://) -->
+  <script src="vendor/three.bundle.js"></script>
+  <script src="assets-data.js"></script>
+  <script src="sfx-data.js"></script>
+  <script src="music.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
