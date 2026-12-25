@@ -15,3 +15,6 @@ Desktop.ini
 
 # Node (if ever installed locally)
 node_modules/
+
+# Douyin Interact Bridge CLI local build & state
+.douyin-interact-bridge-cli/
