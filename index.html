@@ -25,6 +25,34 @@
   <!-- Toast feedback -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <!-- Non-modal glass settings popover (no dark backdrop so live gas density stays visible) -->
+  <div class="settings-panel" id="settings-panel" role="dialog" aria-label="设置" aria-hidden="true">
+    <div class="settings-head">
+      <span class="settings-title">设置</span>
+      <button class="settings-close" id="btn-settings-close" type="button" aria-label="关闭设置">×</button>
+    </div>
+    <div class="settings-body">
+      <label class="settings-row" for="slider-bgm">
+        <span class="settings-label">BGM 音量</span>
+        <input class="nox-slider bgm-slider" id="slider-bgm" type="range" min="0" max="100" step="1" value="72" />
+        <span class="settings-val" id="val-bgm">72%</span>
+      </label>
+      <label class="settings-row" for="slider-gas">
+        <span class="settings-label">毒气音量</span>
+        <input class="nox-slider gas-slider" id="slider-gas" type="range" min="0" max="100" step="1" value="90" />
+        <span class="settings-val" id="val-gas">90%</span>
+      </label>
+      <div class="settings-row settings-row-density">
+        <span class="settings-label">毒气浓度</span>
+        <div class="density-group" id="density-group" role="radiogroup" aria-label="毒气浓度">
+          <button class="density-pill" type="button" data-density="light" role="radio" aria-checked="false">清淡</button>
+          <button class="density-pill active" type="button" data-density="normal" role="radio" aria-checked="true">普通</button>
+          <button class="density-pill" type="button" data-density="heavy" role="radio" aria-checked="false">浓郁</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Bottom glass control dock with center Caustic Ultimate [Z] -->
   <div class="control-dock" id="control-dock">
     <!-- Left side: Music (Jingle Bells, no manual pause) + Auto-rotate -->
@@ -52,6 +80,12 @@
     <button class="ctrl-btn nox-btn" id="btn-gas" type="button" title="触发全树屁罐放毒气并剧烈抖动 (快捷键 G)">
       <span>☢</span>
       <span>放毒气</span>
+    </button>
+    <button class="ctrl-btn settings-btn" id="btn-settings" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="settings-panel" title="音量与毒气浓度设置">
+      <svg class="gear-svg" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.2"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
     </button>
   </div>
 

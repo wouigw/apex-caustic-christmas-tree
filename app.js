@@ -1,6 +1,7 @@
 /* ==========================================================================
    Apex 屁罐圣诞树 — 3D Interactive Scene & Pendulum-Jiggle Physics
-   Built with Three.js (local offline bundle). Works on file:// and http://.
+   Standalone pure-browser Web version (no SDK dependency).
+   Works cleanly over both file:// and http://.
    ========================================================================== */
 
 (function () {
@@ -8,6 +9,96 @@
 
   const THREE = window.THREE;
   const music = window.ChristmasMusic;
+
+  // ---------- Gas density presets (synced 1:1 with douyin settings.js) ----------
+  const GAS_DENSITIES = {
+    light: {
+      id: "light",
+      label: "清淡",
+      countMul: 0.35,
+      scaleMul: 0.60,
+      opacityMul: 0.45,
+      ambientCdMul: 2.3,
+      flashMul: 0.36,
+      ringMul: 0.40,
+      floorGlowMul: 0.50,
+      activeSpawnRate: 3.6,
+    },
+    normal: {
+      id: "normal",
+      label: "普通",
+      countMul: 0.66,
+      scaleMul: 0.80,
+      opacityMul: 0.72,
+      ambientCdMul: 1.35,
+      flashMul: 0.68,
+      ringMul: 0.68,
+      floorGlowMul: 0.80,
+      activeSpawnRate: 7.2,
+    },
+    heavy: {
+      id: "heavy",
+      label: "浓郁",
+      countMul: 1.0,
+      scaleMul: 1.04,
+      opacityMul: 1.0,
+      ambientCdMul: 0.92,
+      flashMul: 1.0,
+      ringMul: 1.0,
+      floorGlowMul: 1.0,
+      activeSpawnRate: 10.5,
+    },
+  };
+
+  const SETTINGS_KEY = "apex-nox-tree-settings-v1";
+  const DEFAULT_SETTINGS = {
+    bgmVolume: 0.72,
+    gasVolume: 0.90,
+    gasDensity: "normal",
+  };
+
+  function clamp01(v, fallback) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(1, n));
+  }
+
+  function normalizeDensity(id) {
+    return Object.prototype.hasOwnProperty.call(GAS_DENSITIES, id)
+      ? id
+      : DEFAULT_SETTINGS.gasDensity;
+  }
+
+  function loadSettings() {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return { ...DEFAULT_SETTINGS };
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return { ...DEFAULT_SETTINGS };
+      return {
+        bgmVolume: clamp01(parsed.bgmVolume, DEFAULT_SETTINGS.bgmVolume),
+        gasVolume: clamp01(parsed.gasVolume, DEFAULT_SETTINGS.gasVolume),
+        gasDensity: normalizeDensity(parsed.gasDensity),
+      };
+    } catch (_) {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  function saveSettings(next) {
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+      }
+    } catch (_) {}
+  }
+
+  const userSettings = loadSettings();
+  let density = GAS_DENSITIES[userSettings.gasDensity];
+
+  // Apply initial volumes to audio engine immediately
+  music.setBgmVolume(userSettings.bgmVolume);
+  music.setGasVolume(userSettings.gasVolume);
 
   // ---------- DOM refs ----------
   const canvas = document.getElementById("scene-canvas");
@@ -17,12 +108,20 @@
 
   const btnMusic = document.getElementById("btn-music");
   const musicLabel = document.getElementById("music-label");
-
   const btnAutoRotate = document.getElementById("btn-autorotate");
   const btnUlt = document.getElementById("btn-ult");
   const ultIconImg = document.getElementById("ult-icon-img");
   const btnFlick = document.getElementById("btn-flick");
   const btnGas = document.getElementById("btn-gas");
+
+  const btnSettings = document.getElementById("btn-settings");
+  const settingsPanel = document.getElementById("settings-panel");
+  const btnSettingsClose = document.getElementById("btn-settings-close");
+  const sliderBgm = document.getElementById("slider-bgm");
+  const sliderGas = document.getElementById("slider-gas");
+  const valBgm = document.getElementById("val-bgm");
+  const valGas = document.getElementById("val-gas");
+  const densityPills = Array.from(document.querySelectorAll(".density-pill"));
 
   // Embed base64 Ult icon directly so file:// works identically without missing asset risk
   if (ultIconImg && window.ULT_ICON_DATA) {
@@ -38,22 +137,27 @@
     toastTimer = setTimeout(() => toastEl.classList.remove("show"), duration);
   }
 
+  // ---------- Deterministic RNG ----------
+  function seeded(seed) {
+    let s = seed >>> 0;
+    return function () {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+  const rng = seeded(20261225);
+
   // ---------- App state ----------
   const state = {
     autoRotate: true,
-    targetSpeed: 0.48,       // rad/s
+    targetSpeed: 0.52,
     treeAngle: 0.25,
-    angularVel: 0.48,        // rad/s
-    angularAccel: 0,         // rad/s^2
-    jiggleSens: 1.15,        // user multiplier
-    snowDensity: 0.65,
-    auraEnabled: true,
-    sfxEnabled: true,
-    // Camera spherical orbit (pitch & distance; yaw rotates the tree!)
+    angularVel: 0.52,
+    angularAccel: 0,
+    jiggleSens: 1.15,
     camPitch: 0.14,
-    camDist: 11.4,
-    camTargetY: 2.75,
-    // Drag state
+    camZoom: 1.0,
+    camTargetY: 2.86,
     isDragging: false,
     pointerDownX: 0,
     pointerDownY: 0,
@@ -63,7 +167,9 @@
     dragVelocitySamples: [],
     hasInteracted: false,
     gasFlash: 0,
+    energy: 0,
     ultRunning: false,
+    settingsOpen: false,
   };
 
   // ---------- Renderer / Scene / Camera ----------
@@ -75,38 +181,41 @@
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.14;
+  renderer.toneMappingExposure = 1.24;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0c1b27);
-  scene.fog = new THREE.FogExp2(0x0c1b27, 0.052);
+  scene.background = new THREE.Color(0x071520);
+  scene.fog = new THREE.FogExp2(0x081924, 0.036);
 
   const camera = new THREE.PerspectiveCamera(
-    42,
-    window.innerWidth / window.innerHeight,
+    44,
+    window.innerWidth / Math.max(1, window.innerHeight),
     0.1,
     80
   );
 
-  function computeResponsiveMinDist() {
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    return aspect < 1.1 ? 12.6 : 11.4;
+  function responsiveBaseDist(aspect) {
+    if (aspect < 0.52) return 16.5;
+    if (aspect < 0.72) return 14.5;
+    if (aspect < 1.05) return 12.2;
+    return 11.2;
   }
-  state.camDist = computeResponsiveMinDist();
 
   function updateCamera() {
-    const pitch = Math.max(-0.18, Math.min(0.68, state.camPitch));
-    const dist = Math.max(4.4, Math.min(18.0, state.camDist));
+    const aspect = Math.max(0.25, window.innerWidth / Math.max(1, window.innerHeight));
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    const pitch = THREE.MathUtils.clamp(state.camPitch, -0.15, 0.65);
+    const dist = Math.max(5.2, Math.min(24.0, responsiveBaseDist(aspect) * state.camZoom));
     camera.position.set(
       0,
       state.camTargetY + Math.sin(pitch) * dist,
       Math.cos(pitch) * dist
     );
-    camera.lookAt(0, state.camTargetY - 0.18, 0);
+    camera.lookAt(0, state.camTargetY - 0.15, 0);
   }
   updateCamera();
 
@@ -116,42 +225,30 @@
     c.width = c.height = size;
     const ctx = c.getContext("2d");
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    stops.forEach(([pos, color]) => g.addColorStop(pos, color));
+    for (const [pos, col] of stops) g.addColorStop(pos, col);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
     return tex;
   }
 
-  const glowTex = makeRadialTexture([
-    [0.0, "rgba(255,255,255,1.0)"],
-    [0.2, "rgba(255,250,220,0.82)"],
-    [0.48, "rgba(255,220,140,0.24)"],
-    [1.0, "rgba(255,200,100,0.0)"],
-  ]);
-
-  const snowTex = makeRadialTexture([
-    [0.0, "rgba(255,255,255,1.0)"],
-    [0.42, "rgba(232,246,255,0.85)"],
-    [1.0, "rgba(200,228,255,0.0)"],
-  ], 64);
-
-  // Rich multi-lobed volumetric billowing Nox gas cloud texture
-  const gasPuffTex = (() => {
-    const size = 256;
+  function makeGasCloudTexture() {
+    const size = 128;
     const c = document.createElement("canvas");
     c.width = c.height = size;
     const ctx = c.getContext("2d");
     const lobes = [
-      [128, 128, 92, 0.92],
-      [92, 114, 68, 0.72],
-      [164, 118, 66, 0.70],
-      [112, 160, 62, 0.64],
-      [152, 152, 58, 0.62],
-      [126, 92, 56, 0.58],
+      [64, 64, 46, 0.92],
+      [46, 57, 34, 0.72],
+      [82, 59, 33, 0.70],
+      [56, 80, 31, 0.64],
+      [76, 76, 29, 0.62],
+      [63, 46, 28, 0.58],
     ];
-    lobes.forEach(([x, y, r, a]) => {
+    for (const [x, y, r, a] of lobes) {
       const g = ctx.createRadialGradient(x, y, r * 0.08, x, y, r);
       g.addColorStop(0.0, `rgba(196,255,96,${a})`);
       g.addColorStop(0.35, `rgba(128,232,46,${a * 0.78})`);
@@ -161,16 +258,17 @@
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
-    });
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
     return tex;
-  })();
+  }
 
   function makeHazardStripeTexture() {
     const c = document.createElement("canvas");
-    c.width = 256;
-    c.height = 256;
+    c.width = c.height = 256;
     const ctx = c.getContext("2d");
     ctx.fillStyle = "#e0a91f";
     ctx.fillRect(0, 0, 256, 256);
@@ -187,6 +285,8 @@
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
     return tex;
   }
 
@@ -194,231 +294,313 @@
     const c = document.createElement("canvas");
     c.width = c.height = 512;
     const ctx = c.getContext("2d");
-    const g = ctx.createRadialGradient(256, 256, 10, 256, 256, 256);
-    g.addColorStop(0.0, "#eef6fb");
-    g.addColorStop(0.32, "#a9c3d4");
-    g.addColorStop(0.62, "#354d5f");
-    g.addColorStop(0.88, "#10212e");
-    g.addColorStop(1.0, "#0d1e2b");
+    const g = ctx.createRadialGradient(256, 256, 8, 256, 256, 256);
+    g.addColorStop(0.0, "#cfe5f2");
+    g.addColorStop(0.28, "#5f87a3");
+    g.addColorStop(0.56, "#1f3d52");
+    g.addColorStop(0.84, "#0c202e");
+    g.addColorStop(1.0, "#081822");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 512, 512);
-    // Subtle crystalline sparkles
-    for (let i = 0; i < 2400; i++) {
+    for (let i = 0; i < 2600; i++) {
       const x = Math.random() * 512;
       const y = Math.random() * 512;
-      const a = Math.random() * 0.22;
-      ctx.fillStyle = `rgba(255,255,255,${a})`;
-      ctx.fillRect(x, y, 2, 2);
+      const a = Math.random();
+      ctx.fillStyle = a > 0.92
+        ? `rgba(210,255,180,${a * 0.24})`
+        : `rgba(235,248,255,${a * 0.22})`;
+      ctx.fillRect(x, y, a > 0.96 ? 3 : 2, a > 0.96 ? 3 : 2);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
     return tex;
   }
 
-  // ---------- Sky gradient dome ----------
-  {
-    const skyGeo = new THREE.SphereGeometry(48, 32, 24);
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: {
-        uTop: { value: new THREE.Color(0x07111a) },
-        uMid: { value: new THREE.Color(0x0c1b27) },
-        uHorizon: { value: new THREE.Color(0x0c1b27) },
-        uAurora: { value: new THREE.Color(0x285c38) },
-      },
-      vertexShader: `
-        varying vec3 vPos;
-        void main() {
-          vPos = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uTop, uMid, uHorizon, uAurora;
-        varying vec3 vPos;
-        void main() {
-          float h = clamp(vPos.y * 0.5 + 0.5, 0.0, 1.0);
-          vec3 col = mix(uHorizon, uMid, smoothstep(0.45, 0.72, h));
-          col = mix(col, uTop, smoothstep(0.68, 0.98, h));
-          // Subtle emerald aurora glow behind the tree
-          float band = exp(-pow((vPos.y - 0.14) * 5.0, 2.0)) * smoothstep(-0.3, -0.95, vPos.z);
-          col += uAurora * band * 0.22;
-          gl_FragColor = vec4(col, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-    });
-    scene.add(new THREE.Mesh(skyGeo, skyMat));
+  function treeOuterRadius(y) {
+    const t = THREE.MathUtils.clamp((y - 0.8) / 4.75, 0, 1);
+    return THREE.MathUtils.lerp(2.26, 0.18, Math.pow(t, 0.92));
   }
 
-  // ---------- Lighting ----------
-  const hemiLight = new THREE.HemisphereLight(0xbcdfff, 0x26342c, 0.78);
-  scene.add(hemiLight);
-
-  const keyLight = new THREE.DirectionalLight(0xffe6bd, 1.65);
-  keyLight.position.set(6.5, 10, 7.5);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 26;
-  keyLight.shadow.camera.left = -6;
-  keyLight.shadow.camera.right = 6;
-  keyLight.shadow.camera.top = 8;
-  keyLight.shadow.camera.bottom = -4;
-  keyLight.shadow.bias = -0.0005;
-  scene.add(keyLight);
-
-  const rimLight = new THREE.DirectionalLight(0x7ac3ff, 0.85);
-  rimLight.position.set(-7, 6.5, -5.5);
-  scene.add(rimLight);
-
-  const treeWarmLight = new THREE.PointLight(0xffcb72, 2.4, 9.5, 1.5);
-  treeWarmLight.position.set(0, 2.7, 2.2);
-  scene.add(treeWarmLight);
-
-  const noxAuraLight = new THREE.PointLight(0x88ff2a, 2.2, 14.5, 1.4);
-  noxAuraLight.position.set(0, 2.1, 0.6);
-  scene.add(noxAuraLight);
-
-  // ---------- Ground, snow mound & red velvet tree skirt ----------
+  const glowTex = makeRadialTexture([
+    [0.0, "rgba(255,255,255,1.0)"],
+    [0.2, "rgba(255,250,220,0.82)"],
+    [0.48, "rgba(255,220,140,0.24)"],
+    [1.0, "rgba(255,200,100,0.0)"],
+  ]);
+  const snowTex = makeRadialTexture([
+    [0.0, "rgba(255,255,255,1.0)"],
+    [0.42, "rgba(232,246,255,0.85)"],
+    [1.0, "rgba(200,228,255,0.0)"],
+  ], 64);
+  const gasPuffTex = makeGasCloudTexture();
+  const hazardTex = makeHazardStripeTexture();
+  const snowGroundTex = makeSnowGroundTexture();
   const snowAlphaTex = makeRadialTexture([
     [0.0, "rgba(255,255,255,1.0)"],
     [0.42, "rgba(242,242,242,1.0)"],
     [0.72, "rgba(96,96,96,1.0)"],
     [1.0, "rgba(0,0,0,1.0)"],
   ], 256);
-  const snowGroundMat = new THREE.MeshStandardMaterial({
-    map: makeSnowGroundTexture(),
-    alphaMap: snowAlphaTex,
-    transparent: true,
-    roughness: 0.94,
-    metalness: 0.02,
+
+  // ---------- Moody midnight-sapphire winter sky with silky emerald aurora curtains ----------
+  // Vertex-interpolated shader matching douyin tree-stage.js
+  const skyMat = new THREE.ShaderMaterial({
+    name: "sky_gradient_mat",
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTop: { value: new THREE.Color(0x02060d) },
+      uMid: { value: new THREE.Color(0x061624) },
+      uHorizon: { value: new THREE.Color(0x0a222c) },
+      uAurora: { value: new THREE.Color(0x1f9c64) },
+      uAuroraGold: { value: new THREE.Color(0x285c42) },
+    },
+    vertexShader: `
+      uniform vec3 uTop, uMid, uHorizon, uAurora, uAuroraGold;
+      varying vec3 vColor;
+      void main() {
+        vec3 p = normalize(position);
+        float h = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.47, 0.72, h));
+        col = mix(col, uTop, smoothstep(0.68, 0.96, h));
+        float back = smoothstep(0.1, -0.75, p.z);
+        float d1 = (p.y - (0.24 + 0.04 * p.x)) * 5.2;
+        float band1 = max(0.0, 1.0 - d1 * d1);
+        band1 *= band1 * back;
+        float d2 = (p.y - (0.06 - 0.03 * p.x)) * 6.0;
+        float band2 = max(0.0, 1.0 - d2 * d2);
+        band2 *= band2 * back;
+        float rx = p.x * 1.65;
+        float ry = (p.y - 0.06) * 2.1;
+        float radial = max(0.0, 1.0 - (rx * rx + ry * ry));
+        radial *= radial * back;
+        vColor = col + uAurora * band1 * 0.22 + uAuroraGold * band2 * 0.14 + vec3(0.05, 0.12, 0.08) * radial;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      precision mediump float;
+      varying vec3 vColor;
+      void main() {
+        gl_FragColor = vec4(vColor, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
   });
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(14, 64), snowGroundMat);
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(48, 28, 20), skyMat));
+
+  // ---------- Baked directional + cool rim + specular vertex lighting helper ----------
+  const KEY_DIR = new THREE.Vector3(0.55, 0.72, 0.48).normalize();
+  const RIM_DIR = new THREE.Vector3(-0.62, 0.45, -0.58).normalize();
+  const WARM_COL = new THREE.Color(0xffe6b8);
+  const COOL_COL = new THREE.Color(0x88c8ff);
+
+  function bakeLitGeometry(srcGeo, baseHex, {
+    ambient = 0.44,
+    keyAmt = 0.74,
+    rimAmt = 0.28,
+    specAmt = 0.0,
+    specPow = 22,
+    flat = false,
+  } = {}) {
+    const geo = flat ? srcGeo.toNonIndexed() : srcGeo.clone();
+    geo.computeVertexNormals();
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+    const base = new THREE.Color(baseHex);
+    const cols = new Float32Array(pos.count * 3);
+    const nVec = new THREE.Vector3();
+    const viewDir = new THREE.Vector3(0, 0.2, 1).normalize();
+    const halfVec = new THREE.Vector3().addVectors(KEY_DIR, viewDir).normalize();
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      nVec.set(norm.getX(i), norm.getY(i), norm.getZ(i)).normalize();
+      const ndl = Math.max(0, nVec.dot(KEY_DIR));
+      const rim = Math.max(0, nVec.dot(RIM_DIR));
+      c.copy(base).multiplyScalar(ambient);
+      c.r += base.r * WARM_COL.r * ndl * keyAmt + base.r * COOL_COL.r * rim * rimAmt;
+      c.g += base.g * WARM_COL.g * ndl * keyAmt + base.g * COOL_COL.g * rim * rimAmt;
+      c.b += base.b * WARM_COL.b * ndl * keyAmt + base.b * COOL_COL.b * rim * rimAmt;
+      if (specAmt > 0 && ndl > 0) {
+        const spec = Math.pow(Math.max(0, nVec.dot(halfVec)), specPow) * specAmt;
+        c.r += spec;
+        c.g += spec * 0.96;
+        c.b += spec * 0.85;
+      }
+      cols[i * 3 + 0] = Math.min(1, c.r);
+      cols[i * 3 + 1] = Math.min(1, c.g);
+      cols[i * 3 + 2] = Math.min(1, c.b);
+    }
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+    return geo;
+  }
+
+  // ---------- Icy blue winter snow ground + baked shadow + dual gold/emerald pools ----------
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(14, 48),
+    new THREE.MeshBasicMaterial({
+      name: "snow_ground",
+      map: snowGroundTex,
+      alphaMap: snowAlphaTex,
+      transparent: true,
+      color: 0xaad0e8,
+    })
+  );
   ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
   scene.add(ground);
 
-  // Soft warm floor glow under the tree
+  const shadowTex = makeRadialTexture([
+    [0.0, "rgba(6, 14, 24, 0.64)"],
+    [0.52, "rgba(10, 22, 34, 0.36)"],
+    [1.0, "rgba(10, 22, 34, 0.0)"],
+  ], 128);
+  const shadowDisc = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.8, 3.8),
+    new THREE.MeshBasicMaterial({
+      name: "baked_shadow",
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+    })
+  );
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.set(-0.95, 0.012, -0.55);
+  shadowDisc.rotation.z = -0.35;
+  scene.add(shadowDisc);
+
   const floorPool = new THREE.Mesh(
     new THREE.PlaneGeometry(7.2, 7.2),
     new THREE.MeshBasicMaterial({
-      map: makeRadialTexture([
-        [0.0, "rgba(255,212,118,0.34)"],
-        [0.45, "rgba(130,220,90,0.12)"],
-        [1.0, "rgba(0,0,0,0.0)"],
-      ]),
+      name: "floor_pool",
+      map: glowTex,
+      color: 0xffd268,
       transparent: true,
+      opacity: 0.46,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
   floorPool.rotation.x = -Math.PI / 2;
-  floorPool.position.y = 0.015;
+  floorPool.position.y = 0.018;
   scene.add(floorPool);
+
+  const noxFloorPool = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.8, 8.8),
+    new THREE.MeshBasicMaterial({
+      name: "nox_floor_pool",
+      map: glowTex,
+      color: 0x8cff2a,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  noxFloorPool.rotation.x = -Math.PI / 2;
+  noxFloorPool.position.y = 0.022;
+  scene.add(noxFloorPool);
 
   // ---------- Rotating Tree Group ----------
   const treeGroup = new THREE.Group();
   scene.add(treeGroup);
 
-  // Red velvet skirt with gold trim
-  const skirtMat = new THREE.MeshStandardMaterial({
-    color: 0x8f1a24,
-    roughness: 0.88,
-    metalness: 0.05,
-  });
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.05, 0.14, 48), skirtMat);
+  const skirt = new THREE.Mesh(
+    bakeLitGeometry(new THREE.CylinderGeometry(0.45, 2.05, 0.14, 36), 0x9b1d28, {
+      ambient: 0.45,
+      keyAmt: 0.65,
+      rimAmt: 0.25,
+    }),
+    new THREE.MeshBasicMaterial({ name: "velvet_skirt", vertexColors: true })
+  );
   skirt.position.y = 0.07;
-  skirt.receiveShadow = true;
   treeGroup.add(skirt);
 
-  const goldTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xf4c452,
-    roughness: 0.28,
-    metalness: 0.85,
-  });
-  const skirtRing = new THREE.Mesh(new THREE.TorusGeometry(2.04, 0.042, 12, 64), goldTrimMat);
+  const goldTrimMat = new THREE.MeshBasicMaterial({ name: "gold_trim", vertexColors: true });
+  const skirtRing = new THREE.Mesh(
+    bakeLitGeometry(new THREE.TorusGeometry(2.04, 0.042, 10, 44), 0xf6c95e, {
+      ambient: 0.52,
+      keyAmt: 0.6,
+      specAmt: 0.45,
+      specPow: 16,
+    }),
+    goldTrimMat
+  );
   skirtRing.rotation.x = Math.PI / 2;
   skirtRing.position.y = 0.032;
   treeGroup.add(skirtRing);
 
-  // Trunk
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.22, 0.34, 1.35, 16),
-    new THREE.MeshStandardMaterial({ color: 0x4b2f1c, roughness: 0.95, metalness: 0.02 })
+    bakeLitGeometry(new THREE.CylinderGeometry(0.22, 0.34, 1.35, 12), 0x4b2f1c, {
+      ambient: 0.4,
+      keyAmt: 0.6,
+    }),
+    new THREE.MeshBasicMaterial({ name: "trunk", vertexColors: true })
   );
   trunk.position.y = 0.65;
-  trunk.castShadow = true;
-  trunk.receiveShadow = true;
   treeGroup.add(trunk);
 
-  // Deterministic pseudo-random helper for gorgeous organic tree layout
-  function seeded(seed) {
-    let s = seed >>> 0;
-    return function () {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
-  }
-  const rng = seeded(20261225);
-
-  // Lush pine needle frond geometry
+  // Higher-contrast frosted pine fronds with bottom emerald bounce
   function createFrondGeometry(length, width, thickness) {
-    const geo = new THREE.ConeGeometry(width, length, 5, 3);
-    geo.rotateX(Math.PI / 2);          // tip points along +Z
-    geo.translate(0, 0, length * 0.45); // pivot near branch root
+    const raw = new THREE.ConeGeometry(width, length, 5, 3);
+    raw.rotateX(Math.PI / 2);
+    raw.translate(0, 0, length * 0.45);
+    const geo = raw.toNonIndexed();
     const pos = geo.attributes.position;
-    const colors = [];
-    const baseDark = new THREE.Color(0x0c2b1a);
-    const midPine = new THREE.Color(0x1f5f34);
-    const brightTip = new THREE.Color(0x3a844f);
-    const frostTip = new THREE.Color(0xd5e8f2);
+    const baseDark = new THREE.Color(0x061c12);
+    const midPine = new THREE.Color(0x1b6d38);
+    const brightTip = new THREE.Color(0x46a260);
+    const frostTip = new THREE.Color(0xe8f6ff);
+    const noxBounce = new THREE.Color(0x88f542);
     const c = new THREE.Color();
-
     for (let i = 0; i < pos.count; i++) {
       let x = pos.getX(i);
       let y = pos.getY(i);
       const z = pos.getZ(i);
       const t = THREE.MathUtils.clamp(z / length, 0, 1);
-      // Flatten into wide spruce branch cluster + graceful droop
       y *= thickness;
       y -= t * t * length * 0.24;
       x *= 1 + Math.sin(t * Math.PI) * 0.25;
       pos.setXYZ(i, x, y, z);
-
+    }
+    geo.computeVertexNormals();
+    const norm = geo.attributes.normal;
+    const colors = new Float32Array(pos.count * 3);
+    const nVec = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const t = THREE.MathUtils.clamp(z / length, 0, 1);
       if (t < 0.45) c.copy(baseDark).lerp(midPine, t / 0.45);
       else c.copy(midPine).lerp(brightTip, (t - 0.45) / 0.55);
-      // Frost dusting on upper outward tips
-      if (y > -length * 0.14 && t > 0.68) {
-        c.lerp(frostTip, THREE.MathUtils.clamp((t - 0.68) * 1.9, 0, 0.58));
+      if (y > -length * 0.14 && t > 0.64) {
+        c.lerp(frostTip, THREE.MathUtils.clamp((t - 0.64) * 2.1, 0, 0.65));
       }
-      colors.push(c.r, c.g, c.b);
+      nVec.set(norm.getX(i), norm.getY(i), norm.getZ(i)).normalize();
+      const upLit = Math.max(0, nVec.dot(new THREE.Vector3(0.36, 0.85, 0.42)));
+      const rim = Math.max(0, nVec.dot(RIM_DIR));
+      const downBounce = Math.max(0, -nVec.y) * THREE.MathUtils.clamp(t * 0.9, 0, 1);
+      const shade = 0.34 + upLit * 0.98 + rim * 0.36;
+      colors[i * 3 + 0] = Math.min(1, c.r * shade + noxBounce.r * downBounce * 0.14);
+      colors[i * 3 + 1] = Math.min(1, c.g * shade + noxBounce.g * downBounce * 0.22);
+      colors[i * 3 + 2] = Math.min(1, c.b * shade + rim * 0.08 + noxBounce.b * downBounce * 0.06);
     }
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
     return geo;
   }
 
-  // Dense inner shadow core so no empty holes appear between fronds
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: 0x0b2517,
-    roughness: 0.95,
-    metalness: 0.0,
-  });
-  const innerCore = new THREE.Mesh(new THREE.ConeGeometry(1.75, 4.4, 16), coreMat);
+  const innerCore = new THREE.Mesh(
+    new THREE.ConeGeometry(1.75, 4.4, 14),
+    new THREE.MeshBasicMaterial({ name: "inner_core", color: 0x092014 })
+  );
   innerCore.position.y = 3.05;
-  innerCore.castShadow = true;
-  innerCore.receiveShadow = true;
   treeGroup.add(innerCore);
 
-  // Outer lush pine bough tiers
-  const frondMat = new THREE.MeshStandardMaterial({
+  const frondMat = new THREE.MeshBasicMaterial({
+    name: "pine_frond",
     vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.03,
-    flatShading: true,
   });
 
   const TIERS = [
@@ -429,86 +611,90 @@
     { y: 3.06, r: 1.18, count: 12, len: 1.10, w: 0.42, pitch: 0.19 },
     { y: 3.56, r: 0.94, count: 11, len: 0.95, w: 0.38, pitch: 0.18 },
     { y: 4.06, r: 0.72, count: 10, len: 0.79, w: 0.34, pitch: 0.16 },
-    { y: 4.52, r: 0.52, count: 8,  len: 0.63, w: 0.29, pitch: 0.14 },
-    { y: 4.94, r: 0.32, count: 7,  len: 0.46, w: 0.23, pitch: 0.12 },
+    { y: 4.52, r: 0.52, count: 8, len: 0.63, w: 0.29, pitch: 0.14 },
+    { y: 4.94, r: 0.32, count: 7, len: 0.46, w: 0.23, pitch: 0.12 },
   ];
+
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpScale = new THREE.Vector3();
+  const tmpMat = new THREE.Matrix4();
 
   TIERS.forEach((tier, tIdx) => {
     const geo = createFrondGeometry(tier.len, tier.w, 0.58);
+    const inst = new THREE.InstancedMesh(geo, frondMat, tier.count);
     const angleOffset = tIdx * 0.41;
     for (let i = 0; i < tier.count; i++) {
       const a = angleOffset + (i / tier.count) * Math.PI * 2 + (rng() - 0.5) * 0.18;
-      const mesh = new THREE.Mesh(geo, frondMat);
-      mesh.position.set(
+      tmpPos.set(
         Math.cos(a) * (tier.r * 0.28),
         tier.y + (rng() - 0.5) * 0.12,
         Math.sin(a) * (tier.r * 0.28)
       );
-      mesh.rotation.y = -a + Math.PI / 2;
-      mesh.rotation.x = tier.pitch + (rng() - 0.5) * 0.14;
-      mesh.rotation.z = (rng() - 0.5) * 0.12;
+      const ex = tier.pitch + (rng() - 0.5) * 0.14;
+      const ey = -a + Math.PI / 2;
+      const ez = (rng() - 0.5) * 0.12;
+      const c1 = Math.cos(ex / 2), s1 = Math.sin(ex / 2);
+      const c2 = Math.cos(ey / 2), s2 = Math.sin(ey / 2);
+      const c3 = Math.cos(ez / 2), s3 = Math.sin(ez / 2);
+      tmpQuat.set(
+        s1 * c2 * c3 + c1 * s2 * s3,
+        c1 * s2 * c3 - s1 * c2 * s3,
+        c1 * c2 * s3 + s1 * s2 * c3,
+        c1 * c2 * c3 - s1 * s2 * s3
+      );
       const s = 0.9 + rng() * 0.24;
-      mesh.scale.set(s, s, s * (0.94 + rng() * 0.16));
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      treeGroup.add(mesh);
+      tmpScale.set(s, s, s * (0.94 + rng() * 0.16));
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      inst.setMatrixAt(i, tmpMat);
     }
+    inst.instanceMatrix.needsUpdate = true;
+    treeGroup.add(inst);
   });
 
-  // Top spire tuft
-  const spire = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.85, 7), frondMat);
-  spire.position.y = 5.26;
-  spire.castShadow = true;
-  // Color top spire green
-  const spAttr = spire.geometry.attributes.position;
+  const spireGeo = new THREE.ConeGeometry(0.21, 0.85, 7);
+  const spAttr = spireGeo.attributes.position;
   const spCols = [];
   for (let i = 0; i < spAttr.count; i++) {
     const t = THREE.MathUtils.clamp((spAttr.getY(i) + 0.425) / 0.85, 0, 1);
     const c = new THREE.Color(0x1b5630).lerp(new THREE.Color(0x5da06d), t);
     spCols.push(c.r, c.g, c.b);
   }
-  spire.geometry.setAttribute("color", new THREE.Float32BufferAttribute(spCols, 3));
+  spireGeo.setAttribute("color", new THREE.Float32BufferAttribute(spCols, 3));
+  const spire = new THREE.Mesh(spireGeo, frondMat);
+  spire.position.y = 5.26;
   treeGroup.add(spire);
 
-  // ---------- Star Topper (Gold Bethlehem Star + glowing Nox Core!) ----------
+  // ---------- Blazing golden star topper with toxic Nox crystal core ----------
   const starGroup = new THREE.Group();
   starGroup.position.y = 5.74;
   treeGroup.add(starGroup);
-
-  function buildStarShape(outerR, innerR, points = 5) {
-    const shape = new THREE.Shape();
-    for (let i = 0; i < points * 2; i++) {
-      const r = i % 2 === 0 ? outerR : innerR;
-      const a = (i / (points * 2)) * Math.PI * 2 + Math.PI / 2;
-      const x = Math.cos(a) * r;
-      const y = Math.sin(a) * r;
-      if (i === 0) shape.moveTo(x, y);
-      else shape.lineTo(x, y);
-    }
-    shape.closePath();
-    return shape;
+  const starShape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 0.46 : 0.21;
+    const a = (i / 10) * Math.PI * 2 + Math.PI / 2;
+    if (i === 0) starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
   }
+  starShape.closePath();
+  const starGeo = bakeLitGeometry(
+    new THREE.ExtrudeGeometry(starShape, {
+      depth: 0.1,
+      bevelEnabled: true,
+      bevelThickness: 0.055,
+      bevelSize: 0.04,
+      bevelSegments: 2,
+    }).center(),
+    0xffd152,
+    { ambient: 0.56, keyAmt: 0.65, rimAmt: 0.2, specAmt: 0.45, specPow: 12, flat: true }
+  );
+  starGroup.add(new THREE.Mesh(starGeo, new THREE.MeshBasicMaterial({
+    name: "star_gold",
+    vertexColors: true,
+    color: 0xffffff,
+  })));
 
-  const starGeo = new THREE.ExtrudeGeometry(buildStarShape(0.46, 0.21, 5), {
-    depth: 0.1,
-    bevelEnabled: true,
-    bevelThickness: 0.055,
-    bevelSize: 0.04,
-    bevelSegments: 2,
-  });
-  starGeo.center();
-  const starMat = new THREE.MeshStandardMaterial({
-    color: 0xffd562,
-    emissive: 0xffae22,
-    emissiveIntensity: 0.72,
-    metalness: 0.9,
-    roughness: 0.2,
-  });
-  const starMesh = new THREE.Mesh(starGeo, starMat);
-  starGroup.add(starMesh);
-
-  // Funny tiny glowing Apex Caustic toxic-lime crystal core inside the star
-  const starCoreMat = new THREE.MeshBasicMaterial({ color: 0xa2ff3d });
+  const starCoreMat = new THREE.MeshBasicMaterial({ name: "star_nox_core", color: 0xa2ff3d });
   const starCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), starCoreMat);
   starCore.scale.set(1, 1, 0.65);
   starCore.position.z = 0.095;
@@ -519,162 +705,204 @@
 
   const starHalo = new THREE.Sprite(
     new THREE.SpriteMaterial({
+      name: "star_halo",
       map: glowTex,
-      color: 0xffd466,
+      color: 0xffe07a,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
-  starHalo.scale.set(2.35, 2.35, 1);
+  starHalo.scale.set(2.85, 2.85, 1);
   starGroup.add(starHalo);
 
-  // ---------- Spiraling Gold Beaded Garlands ----------
-  function treeOuterRadius(y) {
-    // Smooth outer cone radius matching the pine tiers
-    const t = THREE.MathUtils.clamp((y - 0.8) / 4.75, 0, 1);
-    return THREE.MathUtils.lerp(2.26, 0.18, Math.pow(t, 0.92));
-  }
-
+  // ---------- Spiraling garlands ----------
   function addGarland(turns, startY, endY, colorHex, phase = 0) {
     const pts = [];
-    const steps = 110;
-    for (let i = 0; i <= steps; i++) {
-      const f = i / steps;
+    for (let i = 0; i <= 100; i++) {
+      const f = i / 100;
       const y = THREE.MathUtils.lerp(startY, endY, f);
       const a = phase + f * turns * Math.PI * 2;
       const swag = Math.sin(f * turns * Math.PI * 8) * 0.075;
       const r = treeOuterRadius(y) * 0.86 + 0.03;
       pts.push(new THREE.Vector3(Math.cos(a) * r, y - Math.abs(swag), Math.sin(a) * r));
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const tubeGeo = new THREE.TubeGeometry(curve, 140, 0.018, 7, false);
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      roughness: 0.3,
-      metalness: 0.88,
-      emissive: colorHex,
-      emissiveIntensity: 0.08,
-    });
-    treeGroup.add(new THREE.Mesh(tubeGeo, mat));
+    const tubeGeo = bakeLitGeometry(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, 0.018, 6, false),
+      colorHex,
+      { ambient: 0.5, keyAmt: 0.65, rimAmt: 0.22, specAmt: 0.35, specPow: 14 }
+    );
+    treeGroup.add(new THREE.Mesh(tubeGeo, new THREE.MeshBasicMaterial({
+      name: "garland",
+      vertexColors: true,
+    })));
   }
   addGarland(4.6, 1.05, 4.95, 0xf6c54f, 0.0);
   addGarland(3.8, 1.38, 4.55, 0xc73634, Math.PI);
 
-  // ---------- Twinkling Fairy Lights ----------
-  const fairyLights = [];
+  // ---------- Twinkling fairy lights (1 InstancedMesh + 1 Points halo layer) ----------
+  const LIGHT_COUNT = 148;
   const lightPalette = [0xffd875, 0xffaa44, 0xff5252, 0x9bff3b, 0xffeeb0, 0x9bff3b];
-  const bulbGeo = new THREE.SphereGeometry(0.044, 8, 8);
-  const totalLights = 148;
-  for (let i = 0; i < totalLights; i++) {
-    const f = i / totalLights;
+  const bulbGeo = new THREE.SphereGeometry(0.044, 7, 7);
+  const bulbInst = new THREE.InstancedMesh(
+    bulbGeo,
+    new THREE.MeshBasicMaterial({ name: "fairy_bulbs", color: 0xffffff }),
+    LIGHT_COUNT
+  );
+  const haloPositions = new Float32Array(LIGHT_COUNT * 3);
+  const haloBaseColors = [];
+  const haloColors = new Float32Array(LIGHT_COUNT * 3);
+  const fairyMeta = [];
+  const tmpCol = new THREE.Color();
+  tmpQuat.identity();
+  tmpScale.set(1, 1, 1);
+  for (let i = 0; i < LIGHT_COUNT; i++) {
+    const f = i / LIGHT_COUNT;
     const y = THREE.MathUtils.lerp(1.02, 5.12, f);
     const a = f * 7.8 * Math.PI * 2 + (rng() - 0.5) * 0.25;
     const r = treeOuterRadius(y) * (0.86 + rng() * 0.14);
     const colHex = lightPalette[i % lightPalette.length];
-
-    const bulbMat = new THREE.MeshBasicMaterial({ color: colHex });
-    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-    bulb.position.set(Math.cos(a) * r, y + (rng() - 0.5) * 0.1, Math.sin(a) * r);
-    treeGroup.add(bulb);
-
-    const haloMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: colHex,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const halo = new THREE.Sprite(haloMat);
-    halo.position.copy(bulb.position);
-    const baseScale = colHex === 0x9bff3b ? 0.42 : 0.34;
-    halo.scale.set(baseScale, baseScale, 1);
-    treeGroup.add(halo);
-
-    fairyLights.push({
-      halo,
-      baseScale,
+    tmpPos.set(Math.cos(a) * r, y + (rng() - 0.5) * 0.1, Math.sin(a) * r);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    bulbInst.setMatrixAt(i, tmpMat);
+    tmpCol.setHex(colHex);
+    bulbInst.setColorAt(i, tmpCol);
+    haloPositions[i * 3 + 0] = tmpPos.x;
+    haloPositions[i * 3 + 1] = tmpPos.y;
+    haloPositions[i * 3 + 2] = tmpPos.z;
+    haloBaseColors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+    haloColors[i * 3 + 0] = tmpCol.r;
+    haloColors[i * 3 + 1] = tmpCol.g;
+    haloColors[i * 3 + 2] = tmpCol.b;
+    fairyMeta.push({
       phase: rng() * Math.PI * 2,
       speed: 1.8 + rng() * 2.6,
       isNox: colHex === 0x9bff3b,
     });
   }
+  bulbInst.instanceMatrix.needsUpdate = true;
+  if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
+  treeGroup.add(bulbInst);
 
-  // ---------- Classic Holiday Baubles tucked between gas traps ----------
-  const hazardTex = makeHazardStripeTexture();
-  const baubleMats = [
-    new THREE.MeshStandardMaterial({ color: 0xcf262e, roughness: 0.18, metalness: 0.78 }),
-    new THREE.MeshStandardMaterial({ color: 0xf4c048, roughness: 0.2, metalness: 0.9 }),
-    new THREE.MeshStandardMaterial({ color: 0x1b7a4a, roughness: 0.22, metalness: 0.72 }),
-    new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.35, metalness: 0.55 }),
+  const haloGeo = new THREE.BufferGeometry();
+  haloGeo.setAttribute("position", new THREE.BufferAttribute(haloPositions, 3));
+  haloGeo.setAttribute("color", new THREE.BufferAttribute(haloColors, 3));
+  treeGroup.add(new THREE.Points(haloGeo, new THREE.PointsMaterial({
+    name: "fairy_halos",
+    map: glowTex,
+    size: 0.64,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })));
+
+  // ---------- Jewel-glossy baubles ----------
+  const baubleBaseGeo = new THREE.SphereGeometry(0.115, 14, 12);
+  const baubleGeos = [
+    bakeLitGeometry(baubleBaseGeo, 0xe82430, { ambient: 0.30, keyAmt: 0.78, rimAmt: 0.44, specAmt: 1.15, specPow: 28 }),
+    bakeLitGeometry(baubleBaseGeo, 0xffd04d, { ambient: 0.38, keyAmt: 0.78, rimAmt: 0.38, specAmt: 1.25, specPow: 22 }),
+    bakeLitGeometry(baubleBaseGeo, 0x1fb362, { ambient: 0.30, keyAmt: 0.78, rimAmt: 0.44, specAmt: 1.05, specPow: 26 }),
+    bakeLitGeometry(baubleBaseGeo, 0xffffff, { ambient: 0.50, keyAmt: 0.62, rimAmt: 0.32, specAmt: 0.55, specPow: 18 }),
   ];
-  const baubleGeo = new THREE.SphereGeometry(0.115, 16, 14);
-  const capGeo = new THREE.CylinderGeometry(0.032, 0.038, 0.05, 8);
+  const baubleMats = [
+    new THREE.MeshBasicMaterial({ name: "bauble_red", vertexColors: true }),
+    new THREE.MeshBasicMaterial({ name: "bauble_gold", vertexColors: true }),
+    new THREE.MeshBasicMaterial({ name: "bauble_green", vertexColors: true }),
+    new THREE.MeshBasicMaterial({ name: "bauble_hazard", map: hazardTex, vertexColors: true }),
+  ];
+  const baubleBuckets = [[], [], [], []];
+  const capMatrices = [];
+  const capGeo = bakeLitGeometry(
+    new THREE.CylinderGeometry(0.032, 0.038, 0.05, 8),
+    0xf4c452,
+    { ambient: 0.5, keyAmt: 0.65, specAmt: 0.45, specPow: 14 }
+  );
   for (let i = 0; i < 42; i++) {
     const f = (i + 0.5) / 42;
     const y = THREE.MathUtils.lerp(1.06, 4.78, Math.pow(f, 0.92));
-    const a = i * 2.39996 + 0.65; // golden angle
+    const a = i * 2.39996 + 0.65;
     const r = treeOuterRadius(y) * (0.76 + rng() * 0.11);
-    const bGroup = new THREE.Group();
     const s = 0.8 + rng() * 0.38;
-    bGroup.scale.setScalar(s);
     const mIdx = i % 9 === 0 ? 3 : i % 3;
-    const sphere = new THREE.Mesh(baubleGeo, baubleMats[mIdx]);
-    sphere.castShadow = true;
-    bGroup.add(sphere);
-    const cap = new THREE.Mesh(capGeo, goldTrimMat);
-    cap.position.y = 0.115;
-    bGroup.add(cap);
-    bGroup.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-    treeGroup.add(bGroup);
+    const m = new THREE.Matrix4();
+    tmpPos.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    tmpScale.set(s, s, s);
+    m.compose(tmpPos, tmpQuat, tmpScale);
+    baubleBuckets[mIdx].push(m);
+    const cm = new THREE.Matrix4();
+    tmpPos.y += 0.115 * s;
+    cm.compose(tmpPos, tmpQuat, tmpScale);
+    capMatrices.push(cm);
   }
+  baubleBuckets.forEach((mats, mIdx) => {
+    if (!mats.length) return;
+    const inst = new THREE.InstancedMesh(baubleGeos[mIdx], baubleMats[mIdx], mats.length);
+    mats.forEach((m, j) => inst.setMatrixAt(j, m));
+    inst.instanceMatrix.needsUpdate = true;
+    treeGroup.add(inst);
+  });
+  const capInst = new THREE.InstancedMesh(capGeo, goldTrimMat, capMatrices.length);
+  capMatrices.forEach((m, j) => capInst.setMatrixAt(j, m));
+  capInst.instanceMatrix.needsUpdate = true;
+  treeGroup.add(capInst);
 
-  // ---------- Gifts underneath (classic + Caustic hazard boxes!) ----------
+  // ---------- Gifts underneath ----------
   function addGift(x, z, w, h, d, rotY, boxColor, ribbonColor, isHazard = false) {
     const g = new THREE.Group();
+    const boxGeo = bakeLitGeometry(
+      new THREE.BoxGeometry(w, h, d),
+      isHazard ? 0xffffff : boxColor,
+      { ambient: 0.42, keyAmt: 0.72, rimAmt: 0.2, flat: true }
+    );
     const boxMat = isHazard
-      ? new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.45, metalness: 0.25 })
-      : new THREE.MeshStandardMaterial({ color: boxColor, roughness: 0.52, metalness: 0.12 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), boxMat);
+      ? new THREE.MeshBasicMaterial({ name: "gift_hazard", map: hazardTex, vertexColors: true })
+      : new THREE.MeshBasicMaterial({ name: "gift_box", vertexColors: true });
+    const box = new THREE.Mesh(boxGeo, boxMat);
     box.position.y = h / 2;
-    box.castShadow = true;
-    box.receiveShadow = true;
     g.add(box);
-
-    const rMat = new THREE.MeshStandardMaterial({
-      color: ribbonColor,
-      roughness: 0.32,
-      metalness: 0.55,
-      emissive: ribbonColor === 0x9bff3b ? 0x3b880c : 0x000000,
-      emissiveIntensity: ribbonColor === 0x9bff3b ? 0.35 : 0,
-    });
-    const r1 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.025, h + 0.02, 0.085), rMat);
+    const rMat = new THREE.MeshBasicMaterial({ name: "gift_ribbon", vertexColors: true });
+    const r1 = new THREE.Mesh(
+      bakeLitGeometry(new THREE.BoxGeometry(w + 0.025, h + 0.02, 0.085), ribbonColor, {
+        ambient: 0.56,
+        keyAmt: 0.58,
+        flat: true,
+      }),
+      rMat
+    );
     r1.position.y = h / 2;
     g.add(r1);
-    const r2 = new THREE.Mesh(new THREE.BoxGeometry(0.085, h + 0.02, d + 0.025), rMat);
+    const r2 = new THREE.Mesh(
+      bakeLitGeometry(new THREE.BoxGeometry(0.085, h + 0.02, d + 0.025), ribbonColor, {
+        ambient: 0.56,
+        keyAmt: 0.58,
+        flat: true,
+      }),
+      rMat
+    );
     r2.position.y = h / 2;
     g.add(r2);
-
-    // Cute bow loops
-    const bowGeo = new THREE.TorusGeometry(0.095, 0.028, 8, 16);
-    const bow1 = new THREE.Mesh(bowGeo, rMat);
-    bow1.position.set(-0.07, h + 0.06, 0);
-    bow1.rotation.z = 0.45;
-    g.add(bow1);
-    const bow2 = new THREE.Mesh(bowGeo, rMat);
-    bow2.position.set(0.07, h + 0.06, 0);
-    bow2.rotation.z = -0.45;
-    g.add(bow2);
-
+    const bowGeo = bakeLitGeometry(
+      new THREE.TorusGeometry(0.095, 0.028, 7, 14),
+      ribbonColor,
+      { ambient: 0.6, keyAmt: 0.55, specAmt: 0.35, specPow: 12 }
+    );
+    const b1 = new THREE.Mesh(bowGeo, rMat);
+    b1.position.set(-0.07, h + 0.06, 0);
+    b1.rotation.z = 0.45;
+    g.add(b1);
+    const b2 = new THREE.Mesh(bowGeo, rMat);
+    b2.position.set(0.07, h + 0.06, 0);
+    b2.rotation.z = -0.45;
+    g.add(b2);
     g.position.set(x, 0.08, z);
     g.rotation.y = rotY;
     treeGroup.add(g);
   }
-
   addGift(1.22, 1.05, 0.72, 0.56, 0.64, 0.35, 0xb7222b, 0xf6c95e);
-  addGift(0.55, 1.48, 0.54, 0.42, 0.52, -0.4, 0x1c1f22, 0x9bff3b, true); // Caustic hazard gift!
+  addGift(0.55, 1.48, 0.54, 0.42, 0.52, -0.4, 0x1c1f22, 0x9bff3b, true);
   addGift(-0.88, 1.32, 0.78, 0.48, 0.58, 0.7, 0x1b6440, 0xf6c95e);
   addGift(-1.45, 0.45, 0.62, 0.64, 0.62, -0.25, 0x1a1e21, 0xe84040, true);
   addGift(-1.12, -1.08, 0.82, 0.52, 0.68, 0.9, 0xa82128, 0xffffff);
@@ -683,179 +911,118 @@
   addGift(1.75, 0.22, 0.48, 0.36, 0.48, 0.5, 0xd8a82e, 0xa82128);
   addGift(-0.22, 1.72, 0.42, 0.32, 0.42, 0.15, 0xd53636, 0xf8d46c);
 
-  // ---------- Load Trap Image Textures (built-in base64 PNGs + custom upload) ----------
-  const textureLoader = new THREE.TextureLoader();
-  let defaultTrapVariants = [];
-  let activeTrapVariants = [];
+  // ---------- Load baked fluorescent green Nox Gas Trap PNG ----------
+  // Uses embedded base64 data URL from assets-data.js for zero-CORS file:// support,
+  // with assets/trap_nox_glow.png TextureLoader fallback.
+  const TRAP_ASPECT = 0.6667;
+  const TRAP_SCALE_H = 1.2090;
+  const TRAP_ANCHOR_X = 0.4763;
+  const TRAP_ANCHOR_Y = 0.1054;
 
-  function loadDataUrlTexture(meta) {
-    const tex = new THREE.Texture();
+  let trapTex = null;
+  const embeddedTrap = Array.isArray(window.TRAP_IMAGES) && window.TRAP_IMAGES[0];
+  if (embeddedTrap && embeddedTrap.dataUrl) {
+    trapTex = new THREE.Texture();
     const img = new Image();
     img.onload = () => {
-      tex.image = img;
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      tex.needsUpdate = true;
-      // Apply aspect if traps already exist
-      updateTrapSpriteAspects();
+      trapTex.image = img;
+      trapTex.colorSpace = THREE.SRGBColorSpace;
+      trapTex.minFilter = THREE.LinearFilter;
+      trapTex.generateMipmaps = false;
+      trapTex.needsUpdate = true;
     };
-    img.src = meta.dataUrl;
-    return {
-      id: meta.id,
-      name: meta.name,
-      texture: tex,
-      aspect: meta.aspect || 0.72,
-      anchorX: meta.anchorX ?? 0.5,
-      anchorY: meta.anchorY ?? 0.05,
-      isActiveGlow: meta.id === "active",
-    };
+    img.src = embeddedTrap.dataUrl;
+    trapTex.colorSpace = THREE.SRGBColorSpace;
+    trapTex.minFilter = THREE.LinearFilter;
+    trapTex.generateMipmaps = false;
+  } else {
+    trapTex = new THREE.TextureLoader().load("assets/trap_nox_glow.png", (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.minFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+      t.needsUpdate = true;
+    });
+    trapTex.colorSpace = THREE.SRGBColorSpace;
+    trapTex.minFilter = THREE.LinearFilter;
+    trapTex.generateMipmaps = false;
   }
 
-  const rawTrapList = Array.isArray(window.TRAP_IMAGES) ? window.TRAP_IMAGES : [];
-  defaultTrapVariants = rawTrapList.map(loadDataUrlTexture);
-  activeTrapVariants = defaultTrapVariants.slice();
-
-  // Fallback procedural texture if assets-data.js is missing
-  if (activeTrapVariants.length === 0) {
-    const c = document.createElement("canvas");
-    c.width = 256;
-    c.height = 320;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#d9a520";
-    ctx.fillRect(48, 90, 160, 175);
-    ctx.fillStyle = "#c92b2b";
-    ctx.fillRect(36, 250, 184, 24);
-    ctx.fillStyle = "#313638";
-    ctx.fillRect(28, 274, 200, 32);
-    ctx.fillStyle = "#91ff38";
-    ctx.beginPath();
-    ctx.arc(98, 70, 18, 0, Math.PI * 2);
-    ctx.arc(158, 70, 18, 0, Math.PI * 2);
-    ctx.fill();
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    defaultTrapVariants = [{ id: "fallback", name: "屁罐", texture: tex, aspect: 0.8, anchorX: 0.5, anchorY: 0.08, isActiveGlow: true }];
-    activeTrapVariants = defaultTrapVariants.slice();
-  }
-
-  // ---------- HERO: Hanging Nox Gas Traps with Pendulum + Centrifugal + Jiggle Physics ----------
+  // ---------- 16 hanging Nox Gas Traps with pendulum + centrifugal + jiggle physics ----------
   const traps = [];
-  const trapSprites = []; // for raycasting
-  const stringGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 6);
-  const stringMat = new THREE.MeshStandardMaterial({
-    color: 0xf7ce68,
-    metalness: 0.88,
-    roughness: 0.25,
-    emissive: 0x5c4208,
-    emissiveIntensity: 0.25,
-  });
-  const eyeletGeo = new THREE.TorusGeometry(0.036, 0.012, 8, 12);
+  const trapSprites = [];
+  const stringGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 6);
+  const stringMat = new THREE.MeshBasicMaterial({ name: "trap_wire", color: 0xf7ce68 });
+  const eyeletGeo = new THREE.TorusGeometry(0.036, 0.012, 7, 10);
+  const eyeletMat = new THREE.MeshBasicMaterial({ name: "trap_eyelet", color: 0xf6c95e });
 
-  // Carefully spaced 16 outer branch positions across 4 tiers (clear, balanced, zero crowding)
   const TRAP_LAYOUT = [
-    // Tier 1 (bottom wide ring — 6 chunky hero traps)
-    { y: 1.90, count: 6, rMul: 0.98, phase: 0.15, size: 0.86, stringLen: 0.44 },
-    // Tier 2 (lower-mid ring — 5 traps)
-    { y: 2.76, count: 5, rMul: 0.99, phase: 0.62, size: 0.78, stringLen: 0.41 },
-    // Tier 3 (upper-mid ring — 3 traps)
-    { y: 3.60, count: 3, rMul: 1.02, phase: 0.32, size: 0.70, stringLen: 0.38 },
-    // Tier 4 (upper tier — 2 traps)
-    { y: 4.34, count: 2, rMul: 1.05, phase: 1.15, size: 0.62, stringLen: 0.34 },
+    { y: 1.90, count: 6, rMul: 0.98, phase: 0.15, size: 0.88, stringLen: 0.44 },
+    { y: 2.76, count: 5, rMul: 0.99, phase: 0.62, size: 0.80, stringLen: 0.41 },
+    { y: 3.60, count: 3, rMul: 1.02, phase: 0.32, size: 0.72, stringLen: 0.38 },
+    { y: 4.34, count: 2, rMul: 1.05, phase: 1.15, size: 0.64, stringLen: 0.34 },
   ];
 
   let trapIdx = 0;
-  TRAP_LAYOUT.forEach((tier) => {
+  for (const tier of TRAP_LAYOUT) {
     for (let i = 0; i < tier.count; i++) {
       const a = tier.phase + (i / tier.count) * Math.PI * 2 + (rng() - 0.5) * 0.11;
       const r = treeOuterRadius(tier.y) * tier.rMul + 0.15;
-      const anchorLocal = new THREE.Vector3(Math.cos(a) * r, tier.y + (rng() - 0.5) * 0.12, Math.sin(a) * r);
-
-      // Tiny brass eyelet pinned to the pine branch tip
-      const eyelet = new THREE.Mesh(eyeletGeo, goldTrimMat);
+      const anchorLocal = new THREE.Vector3(
+        Math.cos(a) * r,
+        tier.y + (rng() - 0.5) * 0.12,
+        Math.sin(a) * r
+      );
+      const eyelet = new THREE.Mesh(eyeletGeo, eyeletMat);
       eyelet.position.copy(anchorLocal);
       eyelet.rotation.y = -a;
       treeGroup.add(eyelet);
 
-      // World-space slender golden hanging wire (positioned anchor -> bob each frame)
       const stringMesh = new THREE.Mesh(stringGeo, stringMat);
       scene.add(stringMesh);
 
-      const variant = activeTrapVariants[trapIdx % activeTrapVariants.length];
-      const spriteMat = new THREE.SpriteMaterial({
-        map: variant.texture,
-        transparent: true,
-        alphaTest: 0.22,   // crisp occlusion behind tree branches + smooth anti-aliased edge
-        depthWrite: true,
-        color: 0xffffff,
-      });
-      const sprite = new THREE.Sprite(spriteMat);
-      sprite.center.set(variant.anchorX, 1 - variant.anchorY);
-      sprite.scale.set(tier.size * variant.aspect, tier.size, 1);
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          name: "trap_sprite",
+          map: trapTex,
+          transparent: true,
+          alphaTest: 0.02,
+          depthWrite: false,
+          color: 0xffffff,
+        })
+      );
+      sprite.center.set(TRAP_ANCHOR_X, 1 - TRAP_ANCHOR_Y);
+      sprite.scale.set(tier.size * TRAP_SCALE_H * TRAP_ASPECT, tier.size * TRAP_SCALE_H, 1);
+      sprite.renderOrder = 2;
       sprite.userData.trapIndex = trapIdx;
       scene.add(sprite);
       trapSprites.push(sprite);
-
-      // Soft toxic green rim glow sitting behind dark canisters so they pop cleanly off pine boughs
-      const halo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: gasPuffTex,
-          color: 0x9bff3b,
-          transparent: true,
-          opacity: 0.34,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      halo.scale.set(tier.size * 1.18, tier.size * 1.18, 1);
-      scene.add(halo);
 
       traps.push({
         index: trapIdx,
         anchorLocal,
         stringMesh,
         sprite,
-        halo,
-        variantIndex: trapIdx % activeTrapVariants.length,
         baseSize: tier.size * (0.94 + rng() * 0.12),
         stringLen: tier.stringLen + (rng() - 0.5) * 0.06,
-        // Pendulum bob displacement in rotating (radial, tangential) frame
-        sR: 0,
-        vR: 0,
-        sT: 0,
-        vT: 0,
-        // Secondary jiggle / whip angle around the brass ring pivot
-        jiggleAngle: 0,
-        jiggleVel: 0,
-        // Elastic squash & stretch wobble
-        squash: 0,
-        squashVel: 0,
-        // Per-trap organic variation
+        sR: 0, vR: 0, sT: 0, vT: 0,
+        jiggleAngle: 0, jiggleVel: 0,
+        squash: 0, squashVel: 0,
         phase: rng() * Math.PI * 2,
         flutterFreq: 5.5 + rng() * 4.2,
         gasTimer: 0,
         noteFlash: 0,
-        ambientGasCd: 1.5 + rng() * 4.0,
+        ambientGasCd: 1.0 + rng() * 3.0,
         worldAnchor: new THREE.Vector3(),
         worldBob: new THREE.Vector3(),
         hoverAmount: 0,
       });
       trapIdx++;
     }
-  });
-
-  function updateTrapSpriteAspects() {
-    traps.forEach((tr) => {
-      const v = activeTrapVariants[tr.variantIndex % activeTrapVariants.length];
-      if (!v) return;
-      tr.sprite.material.map = v.texture;
-      tr.sprite.material.needsUpdate = true;
-      tr.sprite.center.set(v.anchorX, 1 - v.anchorY);
-    });
   }
 
-  // ---------- Heavy Nox Gas Puff Particle Pool ----------
+  // ---------- Nox gas cloud particle pool (MAX_GAS = 64, 128px soft cloud texture) ----------
+  const MAX_GAS = 64;
   const gasParticles = [];
-  const MAX_GAS = 260;
   for (let i = 0; i < MAX_GAS; i++) {
     const sp = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -881,12 +1048,36 @@
   }
   let gasCursor = 0;
 
+  function setGasDensity(id) {
+    const next = GAS_DENSITIES[normalizeDensity(id)];
+    const prevMul = density.opacityMul;
+    const prevScaleMul = density.scaleMul;
+    density = next;
+    userSettings.gasDensity = next.id;
+    if (next.opacityMul < prevMul) {
+      const ratio = next.opacityMul / Math.max(0.1, prevMul);
+      const sRatio = next.scaleMul / Math.max(0.1, prevScaleMul);
+      state.gasFlash *= ratio;
+      for (let i = 0; i < MAX_GAS; i++) {
+        const p = gasParticles[i];
+        if (!p.sprite.visible) continue;
+        p.peakOpacity *= ratio;
+        p.sprite.material.opacity *= ratio;
+        p.startScale *= sRatio;
+        p.endScale *= sRatio;
+      }
+    }
+    return next;
+  }
+
   function spawnGasPuff(worldPos, count = 8, power = 1.0, opts = {}) {
     const spread = opts.spread ?? 0.34;
-    const baseOpacity = opts.opacity ?? 0.82;
+    const baseOpacity = (opts.opacity ?? 0.82) * density.opacityMul;
     const lift = opts.lift ?? 0.72;
     const lifeMul = opts.lifeMul ?? 1.0;
-    for (let i = 0; i < count; i++) {
+    const actualCount = count <= 1 ? count : Math.max(1, Math.round(count * density.countMul));
+    const scaleMul = density.scaleMul;
+    for (let i = 0; i < actualCount; i++) {
       const p = gasParticles[gasCursor % MAX_GAS];
       gasCursor++;
       p.life = 0;
@@ -901,8 +1092,8 @@
         (lift * 0.45 + Math.random() * lift) * power,
         (Math.random() - 0.5) * 1.55 * power
       );
-      p.startScale = (0.52 + Math.random() * 0.36) * Math.max(0.8, Math.min(1.6, power * 0.85));
-      p.endScale = (2.15 + Math.random() * 1.35) * Math.min(2.2, power);
+      p.startScale = (0.52 + Math.random() * 0.36) * Math.max(0.75, Math.min(1.5, power * 0.85)) * scaleMul;
+      p.endScale = (2.05 + Math.random() * 1.15) * Math.min(1.85, power) * scaleMul;
       p.peakOpacity = Math.min(0.92, baseOpacity * (0.85 + Math.random() * 0.25));
       p.spin = (Math.random() - 0.5) * 1.6;
       const roll = Math.random();
@@ -916,9 +1107,10 @@
     }
   }
 
-  function spawnGroundGasRing(count = 14, power = 1.45) {
-    for (let k = 0; k < count; k++) {
-      const ang = (k / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+  function spawnGroundGasRing(count = 16, power = 1.55) {
+    const actualRing = Math.max(4, Math.round(count * density.ringMul));
+    for (let k = 0; k < actualRing; k++) {
+      const ang = (k / actualRing) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
       const r = 0.8 + Math.random() * 2.2;
       spawnGasPuff(
         new THREE.Vector3(Math.cos(ang) * r, 0.35 + Math.random() * 1.0, Math.sin(ang) * r),
@@ -929,26 +1121,40 @@
     }
   }
 
-  function triggerTrapBurst(tr, big = true) {
+  function triggerTrapBurst(tr, big = false) {
+    if (!tr) return;
     const dir = Math.random() > 0.5 ? 1 : -1;
-    tr.vR += (1.15 + Math.random() * 0.95) * state.jiggleSens;
-    tr.vT += dir * (1.25 + Math.random() * 0.95) * state.jiggleSens;
+    tr.vR += (1.2 + Math.random() * 0.9) * state.jiggleSens;
+    tr.vT += dir * (1.2 + Math.random() * 0.9) * state.jiggleSens;
     tr.jiggleVel += dir * (10 + Math.random() * 4.2) * state.jiggleSens;
     tr.squashVel += 5.0 * state.jiggleSens;
-    tr.gasTimer = 1.8;
-    state.gasFlash = Math.min(1.4, state.gasFlash + (big ? 0.75 : 0.45));
-    const puffPos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.22, 0));
-    spawnGasPuff(puffPos, big ? 12 : 9, big ? 1.45 : 1.25, { spread: 0.4 });
-    if (state.sfxEnabled) {
-      music.playClinkSfx();
-      music.playGasSfx(big ? 1.0 : 0.78);
-    }
+    tr.noteFlash = 0.9;
+    tr.gasTimer = 1.9;
+    state.gasFlash = Math.min(1.4, state.gasFlash + (big ? 0.78 : 0.48) * density.flashMul);
+    state.energy = Math.min(1, state.energy + 0.5);
+    const puffPos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.2, 0));
+    spawnGasPuff(puffPos, big ? 12 : 9, big ? 1.5 : 1.28, { spread: 0.42 });
+    music.playClinkSfx();
+    music.playGasSfx(big ? 1.0 : 0.78);
+  }
+
+  function triggerDensityPreview() {
+    const front = traps.filter((tr) => tr.worldBob.z > -0.1).slice(0, 4);
+    const sample = front.length ? front : traps.slice(0, 4);
+    state.gasFlash = Math.min(1.2, Math.max(state.gasFlash, 0.52 * density.flashMul));
+    sample.forEach((tr) => {
+      tr.noteFlash = Math.max(tr.noteFlash, 0.65);
+      tr.gasTimer = Math.max(tr.gasTimer, 0.9);
+      const pos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.18, 0));
+      spawnGasPuff(pos, 7, 1.32, { spread: 0.44, opacity: 0.86 });
+    });
   }
 
   function triggerAllGasWave() {
     showToast("独立变量已部署… 深呼吸吧！");
-    state.gasFlash = 1.45;
-    if (state.sfxEnabled) music.playUltGasWaveSfx();
+    state.gasFlash = 1.5 * density.flashMul;
+    state.energy = 1;
+    music.playUltGasWaveSfx();
     spawnGroundGasRing(16, 1.55);
     traps.forEach((tr, idx) => {
       setTimeout(() => {
@@ -958,13 +1164,36 @@
         tr.jiggleVel += dir * (8.5 + Math.random() * 4.5) * state.jiggleSens;
         tr.squashVel += 4.6 * state.jiggleSens;
         tr.gasTimer = 2.4;
-        const puffPos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.2, 0));
-        spawnGasPuff(puffPos, 7, 1.48, { spread: 0.45, opacity: 0.88 });
-      }, idx * 52 + 220); // timed right with the real ult burst!
+        tr.noteFlash = 0.7;
+        const pos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.2, 0));
+        spawnGasPuff(pos, 7, 1.48, { spread: 0.45, opacity: 0.88 });
+      }, idx * 52 + 220);
     });
   }
 
-  // ---------- ULTIMATE [Z]: Pause BGM -> Giant Nox Eruption -> Traps sing Jingle Bells! ----------
+  // ---------- ULTIMATE [Z]: exact 16-bar 158 BPM chorus synced to audio/gas_jingle_chorus.mp3 ----------
+  const CHORUS_BPM = 158;
+  const CHORUS_SPB = 60 / CHORUS_BPM;
+  const CHORUS_SOLO_MS = 2000;
+  const CHORUS_NOTES = [
+    ["B4", 1, 1.0], ["B4", 1, 0.95], ["B4", 2, 1.0],
+    ["B4", 1, 1.0], ["B4", 1, 0.95], ["B4", 2, 1.0],
+    ["B4", 1, 0.95], ["D5", 1, 1.0], ["G4", 1.5, 0.95], ["A4", 0.5, 0.85],
+    ["B4", 4, 1.0],
+    ["C5", 1, 1.0], ["C5", 1, 0.95], ["C5", 1.5, 0.95], ["C5", 0.5, 0.85],
+    ["C5", 1, 0.95], ["B4", 1, 0.9], ["B4", 1, 0.9], ["B4", 0.5, 0.8], ["B4", 0.5, 0.8],
+    ["B4", 1, 0.9], ["A4", 1, 0.9], ["A4", 1, 0.9], ["B4", 1, 0.95],
+    ["A4", 2, 0.9], ["D5", 2, 1.0],
+    ["B4", 1, 1.0], ["B4", 1, 0.95], ["B4", 2, 1.0],
+    ["B4", 1, 1.0], ["B4", 1, 0.95], ["B4", 2, 1.0],
+    ["B4", 1, 0.95], ["D5", 1, 1.0], ["G4", 1.5, 0.95], ["A4", 0.5, 0.85],
+    ["B4", 4, 1.0],
+    ["C5", 1, 1.0], ["C5", 1, 0.95], ["C5", 1.5, 0.95], ["C5", 0.5, 0.85],
+    ["C5", 1, 0.95], ["B4", 1, 0.9], ["B4", 1, 0.9], ["B4", 0.5, 0.8], ["B4", 0.5, 0.8],
+    ["D5", 1, 1.0], ["D5", 1, 0.95], ["C5", 1, 0.95], ["A4", 1, 0.9],
+    ["G4", 4, 1.0],
+  ];
+
   let ultTimeouts = [];
   function clearUltTimers() {
     ultTimeouts.forEach((id) => clearTimeout(id));
@@ -972,7 +1201,6 @@
   }
 
   function pickVisibleTrapForNote(stepIdx) {
-    // Prefer traps facing the viewer (worldBob.z > -0.35), sorted smoothly left -> right
     const visible = traps
       .filter((tr) => tr.worldBob.z > -0.35)
       .sort((a, b) => a.worldBob.x - b.worldBob.x);
@@ -980,19 +1208,45 @@
     return pool[stepIdx % pool.length];
   }
 
-  function fireSingleTrapNote(tr, noteName, durSec, vel, isFinale = false) {
-    const dir = (tr.index % 2 === 0) ? 1 : -1;
+  function fireTrapNote(tr, vel = 1.0, isFinale = false) {
+    const dir = tr.index % 2 === 0 ? 1 : -1;
     tr.vR += (1.05 + 0.55 * vel) * state.jiggleSens;
     tr.vT += dir * (0.95 + 0.45 * vel) * state.jiggleSens;
     tr.jiggleVel += dir * (10.5 * vel) * state.jiggleSens;
-    tr.squashVel += (5.4 * vel) * state.jiggleSens;
+    tr.squashVel += 5.4 * vel * state.jiggleSens;
     tr.noteFlash = 1.0;
-    tr.gasTimer = Math.max(tr.gasTimer, Math.min(1.2, durSec * 1.35));
-    state.gasFlash = Math.min(1.6, state.gasFlash + (isFinale ? 1.35 : 0.32));
-    const puffPos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.16, 0));
-    spawnGasPuff(puffPos, isFinale ? 8 : 6, isFinale ? 1.85 : 1.38, { spread: 0.48, opacity: 0.9 });
-    if (!isFinale) {
-      music.playGasNote(noteName, durSec, vel);
+    tr.gasTimer = Math.max(tr.gasTimer, isFinale ? 1.8 : 1.0);
+    state.gasFlash = Math.min(1.6, state.gasFlash + (isFinale ? 1.35 : 0.34) * density.flashMul);
+    state.energy = Math.min(1, state.energy + 0.58 * vel);
+    const pos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.16, 0));
+    spawnGasPuff(pos, isFinale ? 8 : 6, isFinale ? 1.85 : 1.38, { spread: 0.48, opacity: 0.9 });
+  }
+
+  function triggerUltEruption() {
+    state.angularVel = 5.4;
+    state.gasFlash = 1.95 * density.flashMul;
+    state.energy = 1;
+    traps.forEach((tr, i) => {
+      const dir = i % 2 === 0 ? 1 : -1;
+      tr.vR += 1.65 * state.jiggleSens;
+      tr.vT += dir * 1.45 * state.jiggleSens;
+      tr.jiggleVel += dir * 12 * state.jiggleSens;
+      tr.squashVel += 6.0 * state.jiggleSens;
+      tr.noteFlash = 1.0;
+      tr.gasTimer = 2.1;
+      const pos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.18, 0));
+      spawnGasPuff(pos, 5, 1.92, { spread: 0.65, opacity: 0.92, lifeMul: 1.3 });
+    });
+    spawnGroundGasRing(22, 1.95);
+    const crownCount = Math.max(4, Math.round(12 * density.countMul));
+    for (let k = 0; k < crownCount; k++) {
+      const ang = (k / crownCount) * Math.PI * 2;
+      spawnGasPuff(
+        new THREE.Vector3(Math.cos(ang) * 1.15, 1.2 + Math.random() * 2.8, Math.sin(ang) * 1.15),
+        2,
+        2.05,
+        { spread: 0.85, opacity: 0.88, lift: 0.55, lifeMul: 1.35 }
+      );
     }
   }
 
@@ -1005,82 +1259,52 @@
     btnUlt.classList.add("casting");
     clearUltTimers();
 
-    // 1) Pause normal BGM smoothly & launch real ult grenade throw -> burst!
-    music.suspendForUlt();
-    music.playUltOpeningSfx();
+    // Pause BGM and play studio-clean stereo audio/gas_jingle_chorus.mp3 (respects Gas volume!)
+    music.startUltChorus();
     showToast("终极绝招：诺克斯毒气弹已投放！", 2000);
-    state.angularVel = 5.4; // whip traps outward dramatically!
+    state.angularVel = 5.4;
+    state.gasFlash = Math.max(state.gasFlash, 0.9 * density.flashMul);
 
-    // 2) GIANT tree-wide Nox gas bomb eruption at 0.22s (synced with ultBurst!)
+    // 1) Giant tree-wide Nox gas bomb eruption synced to ult-burst at 220ms
     ultTimeouts.push(setTimeout(() => {
-      state.gasFlash = 1.9;
-      // Huge dense billowing clouds from every trap
-      traps.forEach((tr, i) => {
-        const dir = i % 2 === 0 ? 1 : -1;
-        tr.vR += 1.65 * state.jiggleSens;
-        tr.vT += dir * 1.45 * state.jiggleSens;
-        tr.jiggleVel += dir * 12 * state.jiggleSens;
-        tr.squashVel += 6.0 * state.jiggleSens;
-        tr.noteFlash = 1.0;
-        tr.gasTimer = 2.0;
-        const pos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.18, 0));
-        spawnGasPuff(pos, 5, 1.9, { spread: 0.65, opacity: 0.92, lifeMul: 1.3 });
-      });
-      // Enveloping ground & canopy toxic fog bank
-      spawnGroundGasRing(22, 1.95);
-      for (let k = 0; k < 12; k++) {
-        const ang = (k / 12) * Math.PI * 2;
-        spawnGasPuff(
-          new THREE.Vector3(Math.cos(ang) * 1.15, 1.2 + Math.random() * 2.8, Math.sin(ang) * 1.15),
-          2,
-          2.05,
-          { spread: 0.85, opacity: 0.88, lift: 0.55, lifeMul: 1.35 }
-        );
-      }
+      triggerUltEruption();
     }, 220));
 
-    // 3) Solo gas-trap Jingle Bells chorus starting at 2.0s!
-    const chorus = music.getJingleBellsChorus();
-    const secPerBeat = 60 / chorus.bpm;
-    const soloStartMs = 2000;
-
+    // 2) Solo chorus visual puffs & flashes synced 1:1 with CHORUS_NOTES starting at 2000ms
     ultTimeouts.push(setTimeout(() => {
       showToast("全树屁罐合唱：《铃儿响叮当》！", 3200);
-    }, soloStartMs - 120));
+    }, CHORUS_SOLO_MS - 120));
 
     let tBeats = 0;
-    chorus.notes.forEach(([noteName, durBeats, vel], idx) => {
-      const isLast = idx === chorus.notes.length - 1;
-      const delayMs = soloStartMs + tBeats * secPerBeat * 1000;
-      const durSec = durBeats * secPerBeat;
+    CHORUS_NOTES.forEach(([_, durBeats, vel], idx) => {
+      const isLast = idx === CHORUS_NOTES.length - 1;
+      const delayMs = CHORUS_SOLO_MS + tBeats * CHORUS_SPB * 1000;
       ultTimeouts.push(setTimeout(() => {
         if (isLast) {
-          // Triumphant finale: ALL 16 traps fire together!
           showToast("圣诞快乐… 深呼吸！", 2200);
-          music.playGasNote(noteName, durSec, vel);
-          music.playUltFinaleSfx();
           state.angularVel = 4.6;
-          traps.forEach((tr) => fireSingleTrapNote(tr, noteName, durSec, vel, true));
+          traps.forEach((tr) => fireTrapNote(tr, 1.0, true));
+          spawnGroundGasRing(18, 1.85);
         } else {
           const tr = pickVisibleTrapForNote(idx);
-          fireSingleTrapNote(tr, noteName, durSec, vel, false);
+          if (tr) fireTrapNote(tr, vel, false);
         }
       }, delayMs));
       tBeats += durBeats;
     });
 
-    // 4) Smoothly resume normal BGM after the finale fades!
-    const endMs = soloStartMs + (tBeats + 2.2) * secPerBeat * 1000;
+    // 3) Return seamlessly to Jingle Bells BGM
+    const endMs = CHORUS_SOLO_MS + (tBeats + 2.2) * CHORUS_SPB * 1000;
     ultTimeouts.push(setTimeout(() => {
       state.ultRunning = false;
       btnUlt.classList.remove("casting");
-      music.resumeAfterUlt();
-      showToast("绝招完毕，回归《铃儿响叮当》BGM！", 2000);
+      music.finishUltChorus();
+      showToast("绝招完毕，回归《铃儿响叮当》！", 2000);
     }, endMs));
   }
 
-  // ---------- Falling Snow Particles ----------
-  const MAX_SNOW = 520;
+  // ---------- Falling Snow (360) ----------
+  const MAX_SNOW = 360;
   const snowPositions = new Float32Array(MAX_SNOW * 3);
   const snowSpeeds = new Float32Array(MAX_SNOW);
   const snowPhases = new Float32Array(MAX_SNOW);
@@ -1093,38 +1317,44 @@
   }
   const snowGeo = new THREE.BufferGeometry();
   snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPositions, 3));
-  const snowMat = new THREE.PointsMaterial({
+  scene.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({
     map: snowTex,
     size: 0.14,
     transparent: true,
     opacity: 0.82,
     depthWrite: false,
     color: 0xf0f8ff,
-  });
-  const snowPoints = new THREE.Points(snowGeo, snowMat);
-  scene.add(snowPoints);
+  })));
 
-  // ---------- Distant Bokeh Holiday Sparkles ----------
-  const BOKEH_COUNT = 34;
+  // ---------- Bokeh sparkles batched into 1 Points draw call (28) ----------
+  const BOKEH_COUNT = 28;
+  const bokehPos = new Float32Array(BOKEH_COUNT * 3);
+  const bokehCol = new Float32Array(BOKEH_COUNT * 3);
   for (let i = 0; i < BOKEH_COUNT; i++) {
     const isGreen = i % 5 === 0;
-    const sp = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowTex,
-        color: isGreen ? 0x7eff2e : i % 3 === 0 ? 0xffd26a : 0xff8b5c,
-        transparent: true,
-        opacity: 0.12 + rng() * 0.16,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const angle = (i / BOKEH_COUNT) * Math.PI * 1.4 - Math.PI * 1.2;
+    const ang = (i / BOKEH_COUNT) * Math.PI * 1.4 - Math.PI * 1.2;
     const dist = 10 + rng() * 9;
-    sp.position.set(Math.cos(angle) * dist, 1.0 + rng() * 6.5, Math.sin(angle) * dist);
-    const sc = 0.65 + rng() * 1.4;
-    sp.scale.set(sc, sc, 1);
-    scene.add(sp);
+    bokehPos[i * 3 + 0] = Math.cos(ang) * dist;
+    bokehPos[i * 3 + 1] = 1.0 + rng() * 6.5;
+    bokehPos[i * 3 + 2] = Math.sin(ang) * dist;
+    tmpCol.setHex(isGreen ? 0x7eff2e : i % 3 === 0 ? 0xffd26a : 0xff8b5c);
+    bokehCol[i * 3 + 0] = tmpCol.r;
+    bokehCol[i * 3 + 1] = tmpCol.g;
+    bokehCol[i * 3 + 2] = tmpCol.b;
   }
+  const bokehGeo = new THREE.BufferGeometry();
+  bokehGeo.setAttribute("position", new THREE.BufferAttribute(bokehPos, 3));
+  bokehGeo.setAttribute("color", new THREE.BufferAttribute(bokehCol, 3));
+  scene.add(new THREE.Points(bokehGeo, new THREE.PointsMaterial({
+    name: "bokeh_points",
+    map: glowTex,
+    size: 2.2,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.34,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })));
 
   // ---------- Raycasting & Pointer Interactions ----------
   const raycaster = new THREE.Raycaster();
@@ -1167,24 +1397,20 @@
       state.lastPointerY = e.clientY;
       state.dragDistance += Math.hypot(dx, dy);
 
-      // Rotate tree directly from horizontal drag (positive dx rotates front toward right)
       const dTheta = dx * 0.0085;
       state.treeAngle += dTheta;
 
       const now = performance.now();
       state.dragVelocitySamples.push({ t: now, dTheta });
-      // Trim samples older than 120ms
       while (state.dragVelocitySamples.length > 0 && now - state.dragVelocitySamples[0].t > 120) {
         state.dragVelocitySamples.shift();
       }
-      // Instant responsive velocity estimate so traps swing live WHILE dragging!
       if (state.dragVelocitySamples.length >= 2) {
         const dtSpan = Math.max(0.016, (now - state.dragVelocitySamples[0].t) / 1000);
         const sumTheta = state.dragVelocitySamples.reduce((acc, s) => acc + s.dTheta, 0);
         state.angularVel = THREE.MathUtils.clamp(sumTheta / dtSpan, -9.5, 9.5);
       }
 
-      // Gentle vertical camera orbit tilt
       state.camPitch = THREE.MathUtils.clamp(state.camPitch + dy * 0.0042, -0.15, 0.65);
       updateCamera();
     } else {
@@ -1201,7 +1427,6 @@
     state.isDragging = false;
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
 
-    // Tap / click detection on hanging gas trap!
     if (state.dragDistance < 6) {
       const hit = pickTrap(e.clientX, e.clientY);
       if (hit) {
@@ -1219,14 +1444,106 @@
     "wheel",
     (e) => {
       e.preventDefault();
-      state.camDist = THREE.MathUtils.clamp(state.camDist + e.deltaY * 0.006, 4.4, 15.5);
+      state.camZoom = THREE.MathUtils.clamp(state.camZoom + e.deltaY * 0.001, 0.55, 1.45);
       updateCamera();
       markInteracted();
     },
     { passive: false }
   );
 
-  // ---------- UI Wiring (Jingle Bells only, no manual pause; 自动 / [Z]绝招 / 猛转 / 放毒气) ----------
+  // ---------- Settings popover UI wiring ----------
+  function paintSliderTrack(slider, accent) {
+    const pct = Math.max(0, Math.min(100, Number(slider.value) || 0));
+    slider.style.background =
+      `linear-gradient(to right, ${accent} 0%, ${accent} ${pct}%, rgba(255, 255, 255, 0.18) ${pct}%, rgba(255, 255, 255, 0.18) 100%)`;
+  }
+
+  function syncSettingsUi() {
+    const bgmPct = Math.round(userSettings.bgmVolume * 100);
+    const gasPct = Math.round(userSettings.gasVolume * 100);
+    if (sliderBgm) {
+      sliderBgm.value = String(bgmPct);
+      paintSliderTrack(sliderBgm, "#f6c95e");
+    }
+    if (valBgm) valBgm.textContent = `${bgmPct}%`;
+    if (sliderGas) {
+      sliderGas.value = String(gasPct);
+      paintSliderTrack(sliderGas, "#91ff38");
+    }
+    if (valGas) valGas.textContent = `${gasPct}%`;
+    densityPills.forEach((btn) => {
+      const isActive = btn.dataset.density === userSettings.gasDensity;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-checked", isActive ? "true" : "false");
+    });
+  }
+
+  function setSettingsOpen(open) {
+    state.settingsOpen = Boolean(open);
+    if (settingsPanel) {
+      settingsPanel.classList.toggle("open", state.settingsOpen);
+      settingsPanel.setAttribute("aria-hidden", state.settingsOpen ? "false" : "true");
+    }
+    if (btnSettings) {
+      btnSettings.classList.toggle("open", state.settingsOpen);
+      btnSettings.setAttribute("aria-expanded", state.settingsOpen ? "true" : "false");
+    }
+  }
+
+  syncSettingsUi();
+
+  if (btnSettings) {
+    btnSettings.addEventListener("click", () => {
+      setSettingsOpen(!state.settingsOpen);
+      music.playDeployToggleSfx();
+      if (state.settingsOpen) showToast("调整音量与三档毒气浓度", 1500);
+    });
+  }
+
+  if (btnSettingsClose) {
+    btnSettingsClose.addEventListener("click", () => {
+      setSettingsOpen(false);
+      music.playDeployToggleSfx();
+    });
+  }
+
+  if (sliderBgm) {
+    sliderBgm.addEventListener("input", () => {
+      const v = clamp01(Number(sliderBgm.value) / 100, userSettings.bgmVolume);
+      userSettings.bgmVolume = Math.round(v * 100) / 100;
+      music.setBgmVolume(userSettings.bgmVolume);
+      syncSettingsUi();
+      saveSettings(userSettings);
+    });
+  }
+
+  if (sliderGas) {
+    sliderGas.addEventListener("input", () => {
+      const v = clamp01(Number(sliderGas.value) / 100, userSettings.gasVolume);
+      userSettings.gasVolume = Math.round(v * 100) / 100;
+      music.setGasVolume(userSettings.gasVolume);
+      syncSettingsUi();
+      saveSettings(userSettings);
+    });
+    sliderGas.addEventListener("change", () => {
+      music.playDensityPreview();
+      triggerDensityPreview();
+    });
+  }
+
+  densityPills.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.density;
+      const next = setGasDensity(id);
+      syncSettingsUi();
+      saveSettings(userSettings);
+      triggerDensityPreview();
+      music.playDensityPreview();
+      showToast(`毒气浓度已切换为：${next.label}`, 1600);
+    });
+  });
+
+  // ---------- Main dock UI wiring ----------
   function syncMusicUi() {
     const playing = music.isActuallyPlaying();
     const pausedByUlt = Boolean(music.bgmSuspendedForUlt);
@@ -1240,8 +1557,7 @@
   }
   music.onStateChange = syncMusicUi;
 
-  // Immediately start Jingle Bells on load; if browser autoplay blocks AudioContext,
-  // automatically unlock on the very first user gesture anywhere (and never pause).
+  // Immediately start Jingle Bells on load; unlock on first user gesture if autoplay is blocked.
   music.ensurePlaying();
   syncMusicUi();
 
@@ -1268,27 +1584,27 @@
   btnAutoRotate.addEventListener("click", () => {
     state.autoRotate = !state.autoRotate;
     btnAutoRotate.classList.toggle("active", state.autoRotate);
-    if (state.sfxEnabled) music.playDeployToggleSfx();
+    music.playDeployToggleSfx();
     showToast(state.autoRotate ? "已开启自动旋转" : "已切换为纯手动旋转");
   });
 
   btnFlick.addEventListener("click", () => {
     state.angularVel = 6.8;
     showToast("呼—— 全速甩起来！");
-    if (state.sfxEnabled) music.playSpinArmSfx();
+    music.playSpinArmSfx();
   });
 
   btnUlt.addEventListener("click", triggerUltimate);
+  btnGas.addEventListener("click", triggerAllGasWave);
 
-  btnGas.addEventListener("click", () => {
-    triggerAllGasWave();
-  });
-
-  snowGeo.setDrawRange(0, Math.floor(MAX_SNOW * state.snowDensity));
-
-  // Keyboard shortcuts (Space = 自动旋转, Z = 终极绝招, G = 放毒气, 左右键手动加减速; 无手动暂停键)
   window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (e.key === "Escape" && state.settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
     if (e.code === "Space") {
+      if (tag === "BUTTON" || tag === "INPUT") return;
       e.preventDefault();
       btnAutoRotate.click();
     } else if (e.key === "z" || e.key === "Z") {
@@ -1296,23 +1612,23 @@
     } else if (e.key === "g" || e.key === "G") {
       triggerAllGasWave();
     } else if (e.key === "ArrowLeft") {
+      if (tag === "INPUT") return;
       state.angularVel = Math.max(-8, state.angularVel - 2.2);
     } else if (e.key === "ArrowRight") {
+      if (tag === "INPUT") return;
       state.angularVel = Math.min(8, state.angularVel + 2.2);
     }
   });
 
-  // Resize handler
   window.addEventListener("resize", () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
     renderer.setSize(w, h);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    updateCamera();
   });
 
-  // ---------- Reusable vectors for zero-GC animation loop ----------
+  // ---------- Reusable vectors ----------
   const tmpRad = new THREE.Vector3();
   const tmpTan = new THREE.Vector3();
   const tmpMid = new THREE.Vector3();
@@ -1332,21 +1648,17 @@
     lastTime = now;
     elapsed += dt;
 
-    // 1) Update tree rotation & angular acceleration
     if (!state.isDragging) {
       if (state.autoRotate) {
-        // Smooth blend from flick velocity back into auto-rotate cruise speed
         const blend = 1 - Math.exp(-dt * 1.45);
         state.angularVel = THREE.MathUtils.lerp(state.angularVel, state.targetSpeed, blend);
       } else {
-        // Natural damping coast down
         state.angularVel *= Math.exp(-dt * 2.1);
         if (Math.abs(state.angularVel) < 0.001) state.angularVel = 0;
       }
       state.treeAngle += state.angularVel * dt;
     }
 
-    // Smooth angular acceleration estimate for snappy inertial whip!
     const rawAccel = (state.angularVel - prevVel) / dt;
     state.angularAccel = THREE.MathUtils.lerp(
       state.angularAccel,
@@ -1358,69 +1670,64 @@
     treeGroup.rotation.y = state.treeAngle;
     treeGroup.updateMatrixWorld(true);
 
-    // 2) Music reactive glow
-    const energy = music.getEnergy();
-    const starPulse = 1 + energy * 0.24 + Math.sin(elapsed * 2.6) * 0.05;
-    starHalo.scale.set(2.3 * starPulse, 2.3 * starPulse, 1);
-    starHalo.material.opacity = 0.72 + energy * 0.25;
-    starMat.emissiveIntensity = 0.65 + energy * 0.55;
-    starCoreMat.color.setHSL(0.25, 1.0, 0.56 + energy * 0.2);
+    // Combine decaying trigger energy with live BGM beat energy
+    state.energy *= Math.exp(-dt * 2.4);
+    const energy = Math.max(state.energy, music.getEnergy());
+
+    const starPulse = 1 + energy * 0.28 + Math.sin(elapsed * 2.8) * 0.08;
+    starHalo.scale.set(2.85 * starPulse, 2.85 * starPulse, 1);
+    starHalo.material.opacity = 0.84 + energy * 0.16;
+    starCoreMat.color.setHSL(0.25, 1.0, 0.58 + energy * 0.22);
 
     state.gasFlash = Math.max(0, state.gasFlash - dt * 0.55);
-    noxAuraLight.intensity = state.auraEnabled
-      ? 1.85 + Math.sin(elapsed * 1.9) * 0.35 + energy * 1.15 + state.gasFlash * 4.2
-      : 0;
+    noxFloorPool.material.opacity = Math.min(
+      0.76,
+      (0.22 + Math.sin(elapsed * 1.9) * 0.06 + energy * 0.16 + state.gasFlash * 0.36) * density.floorGlowMul
+    );
+    floorPool.material.opacity = 0.44 + energy * 0.18;
     if (gasVignette) {
-      gasVignette.style.opacity = Math.min(0.95, state.gasFlash * 0.58).toFixed(3);
-    }
-    treeWarmLight.intensity = 2.25 + energy * 0.65;
-
-    // Twinkling fairy lights
-    for (let i = 0; i < fairyLights.length; i++) {
-      const fl = fairyLights[i];
-      const tw = 0.66 + 0.34 * Math.sin(elapsed * fl.speed + fl.phase);
-      const musicBoost = energy * (fl.isNox ? 0.55 : 0.32);
-      const s = fl.baseScale * (0.85 + tw * 0.38 + musicBoost);
-      fl.halo.scale.set(s, s, 1);
-      fl.halo.material.opacity = THREE.MathUtils.clamp(0.45 + tw * 0.42 + musicBoost * 0.4, 0.1, 1);
+      gasVignette.style.opacity = Math.min(0.88, state.gasFlash * 0.56).toFixed(3);
     }
 
-    // 3) Update hanging Nox Gas Traps with pendulum + centrifugal + jiggle physics!
+    // Twinkling fairy light halos
+    const hColAttr = haloGeo.attributes.color.array;
+    for (let i = 0; i < LIGHT_COUNT; i++) {
+      const fm = fairyMeta[i];
+      const wave = 0.5 + 0.5 * Math.sin(elapsed * fm.speed + fm.phase);
+      const tw = 0.42 + 0.58 * wave * wave;
+      const boost = tw * 1.15 + energy * (fm.isNox ? 0.72 : 0.42);
+      const idx3 = i * 3;
+      hColAttr[idx3 + 0] = Math.min(1, haloBaseColors[idx3 + 0] * boost);
+      hColAttr[idx3 + 1] = Math.min(1, haloBaseColors[idx3 + 1] * boost);
+      hColAttr[idx3 + 2] = Math.min(1, haloBaseColors[idx3 + 2] * boost);
+    }
+    haloGeo.attributes.color.needsUpdate = true;
+
+    // Hanging Nox Gas Trap physics + baked glow pulse
     const omega = state.angularVel;
     const alpha = state.angularAccel;
     const absOmega = Math.abs(omega);
     const jSens = state.jiggleSens;
     const gravity = 11.2;
     const damping = 3.2;
-
     const aspect = camera.aspect;
-    const subSteps = 2;
-    const subDt = dt / subSteps;
+    const subDt = dt / 2;
 
     for (let i = 0; i < traps.length; i++) {
       const tr = traps[i];
-      const variant = activeTrapVariants[tr.variantIndex % activeTrapVariants.length];
       const L = tr.stringLen;
-
-      // Exact world anchor point on rotating pine bough
       tr.worldAnchor.copy(tr.anchorLocal).applyMatrix4(treeGroup.matrixWorld);
-      const anchorRadius = Math.hypot(tr.worldAnchor.x, tr.worldAnchor.z);
-
-      // Exact outward radial & +omega tangent unit vectors
-      if (anchorRadius > 0.001) {
-        tmpRad.set(tr.worldAnchor.x / anchorRadius, 0, tr.worldAnchor.z / anchorRadius);
-        // Three.js +Y rotation moves (x, 0, z) along (z, 0, -x)
+      const rA = Math.hypot(tr.worldAnchor.x, tr.worldAnchor.z);
+      if (rA > 0.001) {
+        tmpRad.set(tr.worldAnchor.x / rA, 0, tr.worldAnchor.z / rA);
         tmpTan.set(tmpRad.z, 0, -tmpRad.x);
       } else {
         tmpRad.set(1, 0, 0);
         tmpTan.set(0, 0, -1);
       }
 
-      // Centrifugal outward push + inertial tangential lag + rhythmic branch shudder!
-      const centrifugal = omega * omega * anchorRadius * 0.72 * jSens;
-      const inertialTan = -alpha * anchorRadius * 0.34 * jSens;
-
-      // Rhythmic sway & shudder that scales up noticeably as the tree spins faster
+      const centrifugal = omega * omega * rA * 0.72 * jSens;
+      const inertialTan = -alpha * rA * 0.34 * jSens;
       const spinExcite = Math.min(2.2, absOmega * 0.55);
       const flutterR =
         Math.sin(elapsed * tr.flutterFreq + tr.phase) * (0.28 + spinExcite * 0.95) * jSens +
@@ -1429,20 +1736,12 @@
         Math.cos(elapsed * (tr.flutterFreq * 0.87) + tr.phase * 1.3) * (0.34 + spinExcite * 1.15) * jSens +
         Math.cos(elapsed * 19.2 + tr.phase * 2.1) * spinExcite * 0.42 * jSens;
 
-      // Music beat mini-hop!
-      const musicBob = energy * 0.42 * Math.sin(elapsed * 9.0 + tr.phase);
-
-      // Sub-stepped damped spring pendulum integration
-      for (let st = 0; st < subSteps; st++) {
+      for (let st = 0; st < 2; st++) {
         const kRest = gravity / L;
-        const aR = -kRest * tr.sR - damping * tr.vR + centrifugal + flutterR + musicBob;
-        const aT = -kRest * tr.sT - damping * tr.vT + inertialTan + flutterT;
-        tr.vR += aR * subDt;
-        tr.vT += aT * subDt;
+        tr.vR += (-kRest * tr.sR - damping * tr.vR + centrifugal + flutterR) * subDt;
+        tr.vT += (-kRest * tr.sT - damping * tr.vT + inertialTan + flutterT) * subDt;
         tr.sR += tr.vR * subDt;
         tr.sT += tr.vT * subDt;
-
-        // Soft max cone clamp (allows dramatic ~64° swing on turbo spin!)
         const maxH = L * 0.89;
         const curH = Math.hypot(tr.sR, tr.sT);
         if (curH > maxH) {
@@ -1452,33 +1751,23 @@
           tr.vR *= 0.72;
           tr.vT *= 0.72;
         }
-
-        // Secondary elastic whip/jiggle rotation around the brass ring pivot
         const whipTarget = THREE.MathUtils.clamp(
           (-alpha * 0.045 + Math.sin(elapsed * 13.5 + tr.phase) * spinExcite * 0.065) * jSens,
           -0.55,
           0.55
         );
-        const aJig = -135 * (tr.jiggleAngle - whipTarget) - 5.8 * tr.jiggleVel;
-        tr.jiggleVel += aJig * subDt;
+        tr.jiggleVel += (-135 * (tr.jiggleAngle - whipTarget) - 5.8 * tr.jiggleVel) * subDt;
         tr.jiggleAngle += tr.jiggleVel * subDt;
-
-        // Elastic squash & stretch wobble
         const sqExc = (Math.abs(alpha) * 0.015 + (tr.gasTimer > 0 ? 0.08 * Math.sin(elapsed * 32) : 0)) * jSens;
-        const aSq = -180 * (tr.squash - sqExc) - 7.5 * tr.squashVel;
-        tr.squashVel += aSq * subDt;
+        tr.squashVel += (-180 * (tr.squash - sqExc) - 7.5 * tr.squashVel) * subDt;
         tr.squash += tr.squashVel * subDt;
       }
 
-      // Compute exact 3D bob position preserving string length L
       const hLen = Math.min(L * 0.9, Math.hypot(tr.sR, tr.sT));
       const dropY = Math.sqrt(Math.max(0.002, L * L - hLen * hLen));
-      tr.worldBob.copy(tr.worldAnchor)
-        .addScaledVector(tmpRad, tr.sR)
-        .addScaledVector(tmpTan, tr.sT);
+      tr.worldBob.copy(tr.worldAnchor).addScaledVector(tmpRad, tr.sR).addScaledVector(tmpTan, tr.sT);
       tr.worldBob.y -= dropY;
 
-      // Update slender 3D golden string connecting anchor -> bob
       tmpMid.addVectors(tr.worldAnchor, tr.worldBob).multiplyScalar(0.5);
       tmpDir.subVectors(tr.worldBob, tr.worldAnchor);
       const segLen = Math.max(0.05, tmpDir.length());
@@ -1486,63 +1775,50 @@
       tr.stringMesh.scale.set(1, segLen, 1);
       tr.stringMesh.quaternion.setFromUnitVectors(tmpUp, tmpDir.normalize());
 
-      // Align sprite rotation to the projected screen-space pendulum string + secondary jiggle!
       tmpProjA.copy(tr.worldAnchor).project(camera);
       tmpProjB.copy(tr.worldBob).project(camera);
-      const screenDx = (tmpProjB.x - tmpProjA.x) * aspect;
-      const screenDy = tmpProjB.y - tmpProjA.y;
-      const screenTilt = Math.atan2(screenDx, -screenDy);
+      const screenTilt = Math.atan2((tmpProjB.x - tmpProjA.x) * aspect, -(tmpProjB.y - tmpProjA.y));
 
       tr.sprite.position.copy(tr.worldBob);
       tr.sprite.material.rotation = screenTilt + tr.jiggleAngle;
 
-      // Hover pop + note flash + elastic squash-and-stretch jiggle!
       tr.noteFlash = Math.max(0, tr.noteFlash - dt * 2.8);
       const targetHover = tr === hoveredTrap ? 1 : 0;
       tr.hoverAmount = THREE.MathUtils.lerp(tr.hoverAmount, targetHover, 1 - Math.exp(-dt * 12));
       const sz = tr.baseSize * (1 + tr.hoverAmount * 0.14 + tr.noteFlash * 0.22);
       const sx = Math.max(0.75, 1 + tr.squash * 0.32);
       const sy = Math.max(0.75, 1 - tr.squash * 0.25);
-      tr.sprite.scale.set(sz * variant.aspect * sx, sz * sy, 1);
+      tr.sprite.scale.set(sz * TRAP_SCALE_H * TRAP_ASPECT * sx, sz * TRAP_SCALE_H * sy, 1);
 
-      // Highlight the exact canister currently singing its note!
-      const glowTint = tr.noteFlash;
+      const idleGlow = 0.04 * Math.sin(elapsed * 2.6 + tr.phase);
       tr.sprite.material.color.setRGB(
-        1 + glowTint * 0.08,
-        1 + glowTint * 0.36,
-        1 - glowTint * 0.06
+        1.06 + idleGlow * 0.5 + tr.noteFlash * 0.14,
+        1.12 + idleGlow + tr.noteFlash * 0.45,
+        1.02 - tr.noteFlash * 0.04
       );
 
-      // Update subtle toxic halo right behind center of canister
       const halfH = sz * 0.45;
-      tr.halo.position.set(
-        tr.worldBob.x + Math.sin(screenTilt) * halfH * 0.65,
-        tr.worldBob.y - Math.cos(screenTilt) * halfH * 0.85,
+      tmpProjA.set(
+        tr.worldBob.x + Math.sin(screenTilt) * halfH * 0.55,
+        tr.worldBob.y - Math.cos(screenTilt) * halfH * 0.72,
         tr.worldBob.z
       );
-      const activeMul = variant.isActiveGlow ? 1.0 : 0.42;
-      tr.halo.material.opacity = state.auraEnabled
-        ? Math.min(0.95, (0.18 + 0.14 * Math.sin(elapsed * 2.8 + tr.phase) + energy * 0.22 + (tr.gasTimer > 0 ? 0.38 : 0) + tr.noteFlash * 0.58) * activeMul)
-        : 0;
-      const hs = sz * (1.1 + tr.hoverAmount * 0.25 + (tr.gasTimer > 0 ? 0.35 : 0) + tr.noteFlash * 0.55);
-      tr.halo.scale.set(hs, hs, 1);
 
-      // Ambient thick toxic wisp from glowing/active traps
       if (tr.gasTimer > 0) {
         tr.gasTimer -= dt;
-        if (Math.random() < dt * 11.5) {
-          spawnGasPuff(tr.halo.position, 1, 1.18, { spread: 0.38, opacity: 0.76 });
+        if (Math.random() < dt * density.activeSpawnRate) {
+          spawnGasPuff(tmpProjA, 1, 1.18, { spread: 0.38, opacity: 0.76 });
         }
-      } else if (state.auraEnabled && variant.isActiveGlow) {
+      } else {
         tr.ambientGasCd -= dt;
         if (tr.ambientGasCd <= 0) {
-          tr.ambientGasCd = 1.4 + Math.random() * 2.4;
-          spawnGasPuff(tr.halo.position, 1, 0.92, { spread: 0.32, opacity: 0.56, lift: 0.48 });
+          tr.ambientGasCd = (1.6 + Math.random() * 2.6) * density.ambientCdMul;
+          spawnGasPuff(tmpProjA, 1, 0.92, { spread: 0.32, opacity: 0.52, lift: 0.48 });
         }
       }
     }
 
-    // 4) Update billowing volumetric gas puffs
+    // Gas cloud particles
     for (let i = 0; i < MAX_GAS; i++) {
       const p = gasParticles[i];
       if (!p.sprite.visible) continue;
@@ -1554,19 +1830,16 @@
       const u = p.life / p.maxLife;
       p.sprite.position.addScaledVector(p.vel, dt);
       p.vel.multiplyScalar(1 - dt * 0.92);
-      p.vel.y += dt * 0.14; // buoyant rise
-      const sc = THREE.MathUtils.lerp(p.startScale, p.endScale, Math.pow(u, 0.52));
-      p.sprite.scale.setScalar(sc);
+      p.vel.y += dt * 0.14;
+      p.sprite.scale.setScalar(THREE.MathUtils.lerp(p.startScale, p.endScale, Math.pow(u, 0.52)));
       p.sprite.material.rotation += p.spin * dt;
-      // Hold rich thick cloud longer before smoothly dissolving
       const fadeEnv = u < 0.16 ? u / 0.16 : Math.pow(1 - (u - 0.16) / 0.84, 1.2);
       p.sprite.material.opacity = fadeEnv * p.peakOpacity;
     }
 
-    // 5) Update falling snow
+    // Falling snow
     const spArr = snowGeo.attributes.position.array;
-    const activeSnow = Math.floor(MAX_SNOW * state.snowDensity);
-    for (let i = 0; i < activeSnow; i++) {
+    for (let i = 0; i < MAX_SNOW; i++) {
       const idx3 = i * 3;
       spArr[idx3 + 1] -= snowSpeeds[i] * dt;
       spArr[idx3 + 0] += Math.sin(elapsed * 0.7 + snowPhases[i]) * 0.22 * dt;

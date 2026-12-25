@@ -102,7 +102,8 @@
       this.reverbGain = null;
       this.noiseBuffer = null;
 
-      this.volume = 0.72;
+      this.bgmVolume = 0.72;
+      this.gasVolume = 0.90;
       this.playing = false;
       this.bgmSuspendedForUlt = false;
       this.timerId = null;
@@ -113,6 +114,16 @@
       this.energy = 0;
       this.onStateChange = null;
 
+      // Studio-clean stereo pre-rendered chorus track for [Z] Ultimate
+      this.chorusAudio = null;
+      try {
+        const a = new Audio("audio/gas_jingle_chorus.mp3");
+        a.preload = "auto";
+        a.loop = false;
+        a.volume = this.gasVolume;
+        this.chorusAudio = a;
+      } catch (_) {}
+
       // Real Apex Caustic SFX buffers (decoded from window.CAUSTIC_SFX base64 MP3)
       this.sfxBuffers = {};
       this.sfxDecodeStarted = false;
@@ -120,6 +131,43 @@
       this.sfxLoopSource = null;
       this.sfxLoopGain = null;
       this.sfxLoopFadeTimer = null;
+    }
+
+    _clamp01(v, fallback) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(0, Math.min(1, n));
+    }
+
+    setBgmVolume(v) {
+      this.bgmVolume = this._clamp01(v, this.bgmVolume);
+      if (this.ctx && this.bgmVolGain) {
+        const now = this.ctx.currentTime;
+        this.bgmVolGain.gain.cancelScheduledValues(now);
+        this.bgmVolGain.gain.setTargetAtTime(this.bgmVolume, now, 0.015);
+      }
+      return this.bgmVolume;
+    }
+
+    setGasVolume(v) {
+      this.gasVolume = this._clamp01(v, this.gasVolume);
+      if (this.ctx && this.sfxVolGain) {
+        const now = this.ctx.currentTime;
+        this.sfxVolGain.gain.cancelScheduledValues(now);
+        this.sfxVolGain.gain.setTargetAtTime(this.gasVolume, now, 0.015);
+      }
+      if (this.chorusAudio) {
+        try { this.chorusAudio.volume = this.gasVolume; } catch (_) {}
+      }
+      return this.gasVolume;
+    }
+
+    getBgmVolume() {
+      return this.bgmVolume;
+    }
+
+    getGasVolume() {
+      return this.gasVolume;
     }
 
     _base64ToArrayBuffer(b64) {
@@ -157,7 +205,7 @@
       const t0 = ctx.currentTime + Math.max(0, delay);
       g.gain.setValueAtTime(gain, t0);
       src.connect(g);
-      g.connect(this.comp);
+      g.connect(this.sfxVolGain || this.comp);
       src.start(t0);
       return true;
     }
@@ -174,7 +222,7 @@
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.0001, ctx.currentTime);
         src.connect(g);
-        g.connect(this.comp);
+        g.connect(this.sfxVolGain || this.comp);
         src.start(ctx.currentTime, Math.random() * Math.max(0.5, buf.duration - 1));
         this.sfxLoopSource = src;
         this.sfxLoopGain = g;
@@ -195,7 +243,7 @@
         if (!AC) return null;
         this.ctx = new AC();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.volume;
+        this.masterGain.gain.value = 1.0;
 
         this.comp = this.ctx.createDynamicsCompressor();
         this.comp.threshold.value = -14;
@@ -212,14 +260,24 @@
         this.dryGain = this.ctx.createGain();
         this.dryGain.gain.value = 0.88;
 
-        // Dedicated BGM bus so the Ultimate can temporarily suspend BGM cleanly
+        // Dedicated BGM bus (faded during Ult) -> BGM volume gain -> comp
         this.bgmBus = this.ctx.createGain();
         this.bgmBus.gain.value = 1.0;
 
-        this.bgmBus.connect(this.dryGain);
-        this.dryGain.connect(this.comp);
+        this.bgmVolGain = this.ctx.createGain();
+        this.bgmVolGain.gain.value = this.bgmVolume;
+
+        // Dedicated SFX/Gas volume gain -> comp
+        this.sfxVolGain = this.ctx.createGain();
+        this.sfxVolGain.gain.value = this.gasVolume;
+
+        this.dryGain.connect(this.bgmBus);
         this.reverbNode.connect(this.reverbGain);
-        this.reverbGain.connect(this.comp);
+        this.reverbGain.connect(this.bgmBus);
+        this.bgmBus.connect(this.bgmVolGain);
+        this.bgmVolGain.connect(this.comp);
+
+        this.sfxVolGain.connect(this.comp);
         this.comp.connect(this.masterGain);
         this.masterGain.connect(this.ctx.destination);
 
@@ -253,7 +311,7 @@
     }
 
     _connectInstrument(node, wet = 0.55) {
-      node.connect(this.bgmBus || this.dryGain);
+      node.connect(this.dryGain);
       if (wet > 0) {
         const send = this.ctx.createGain();
         send.gain.value = wet;
@@ -502,7 +560,7 @@
       popG.gain.setValueAtTime(0.0001, now);
       popG.gain.linearRampToValueAtTime(0.24 * intensity, now + 0.012);
       popG.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-      pop.connect(popG).connect(this.comp);
+      pop.connect(popG).connect(this.sfxVolGain || this.comp);
       pop.start(now);
       pop.stop(now + 0.2);
 
@@ -521,8 +579,18 @@
       hissG.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
 
       src.connect(bp).connect(hissG);
-      this._connectInstrument(hissG, 0.35);
+      hissG.connect(this.sfxVolGain || this.comp);
       src.start(now, Math.random() * 0.4, 0.92);
+    }
+
+    playDensityPreview() {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const key = (this.sfxReleaseToggle++ % 2 === 0) ? "gasRelease1" : "gasRelease2";
+      const rate = 0.96 + Math.random() * 0.08;
+      if (!this._playSfxBuffer(key, { gain: 0.46, rate })) {
+        this.playGasSfx(0.65);
+      }
     }
 
     // Full "放毒气" button combo: real ult throw -> ult burst -> staggered releases + gas loop
@@ -563,7 +631,29 @@
       this._playSfxBuffer("trapArm", { gain: 0.28 });
     }
 
-    // ---------- ULTIMATE: suspend BGM temporarily & let real gas puffs sing Jingle Bells ----------
+    // ---------- ULTIMATE: suspend BGM & play studio-clean audio/gas_jingle_chorus.mp3 ----------
+    startUltChorus() {
+      this.suspendForUlt();
+      if (this.chorusAudio) {
+        try {
+          this.chorusAudio.volume = this.gasVolume;
+          this.chorusAudio.currentTime = 0;
+          const p = this.chorusAudio.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch (_) {}
+      }
+    }
+
+    finishUltChorus() {
+      if (this.chorusAudio) {
+        try {
+          this.chorusAudio.pause();
+          this.chorusAudio.currentTime = 0;
+        } catch (_) {}
+      }
+      this.resumeAfterUlt();
+    }
+
     suspendForUlt() {
       const ctx = this.ensureContext();
       this.bgmSuspendedForUlt = true;
@@ -755,7 +845,7 @@
         g.gain.linearRampToValueAtTime(idx === 0 ? 0.08 : 0.04, now + 0.004);
         g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
         osc.connect(g);
-        this._connectInstrument(g, 0.4);
+        g.connect(this.sfxVolGain || this.comp);
         osc.start(now);
         osc.stop(now + 0.18);
       });
