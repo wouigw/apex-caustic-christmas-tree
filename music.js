@@ -828,23 +828,23 @@
       this.ensureContext();
       const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
       if (gun === "kraber") {
-        // Kraber: gunshot -> shield break -> headshot+knock chained (balanced loudness!)
-        this._playHeroAudio(pick(this.heroSfx.kraber), 0.92, 0);
-        this._playHeroAudio(this.heroSfx.shieldBreak, 0.98, 95);
-        this._playHeroAudio(pick(this.heroSfx.headkill), 0.98, 210);
+        // Kraber: MASSIVE gunshot dominating the mix -> shield break -> headshot+knock
+        this._playHeroAudio(pick(this.heroSfx.kraber), 1.0, 0);
+        this._playHeroAudio(this.heroSfx.shieldBreak, 0.62, 140);
+        this._playHeroAudio(pick(this.heroSfx.headkill), 0.68, 280);
         return { crackedOnly: false, knocked: true, gun: "kraber", kind: "headkill" };
       }
       // Peacekeeper
-      this._playHeroAudio(pick(this.heroSfx.pk), 0.92, 0);
+      this._playHeroAudio(pick(this.heroSfx.pk), 0.78, 0);
       if (!isSecondShot) {
         // First shot with Peacekeeper: shield break only!
-        this._playHeroAudio(this.heroSfx.shieldBreak, 0.98, 85);
+        this._playHeroAudio(this.heroSfx.shieldBreak, 0.68, 85);
         return { crackedOnly: true, knocked: false, gun: "pk", kind: "crack" };
       }
       // Second shot (any gun): random headshot+knock OR body knock
       const useHead = Math.random() < 0.55;
       const pool = useHead ? this.heroSfx.headkill : this.heroSfx.killshot;
-      this._playHeroAudio(pick(pool), 0.98, 110);
+      this._playHeroAudio(pick(pool), 0.72, 110);
       return { crackedOnly: false, knocked: true, gun: "pk", kind: useHead ? "headkill" : "killshot" };
     }
 
@@ -884,19 +884,19 @@
         osc2.stop(now + tail + 0.03);
       }
 
-      // 2) Random real Apex gunshot + shield break / headshot / killshot SFX (balanced RMS)
+      // 2) Random real Apex gunshot + shield break / headshot / killshot SFX (Kraber slams loudest!)
       if (vol > 0.01) {
         if (chosenGun === "kraber") {
-          this._playHeroAudio(pick(this.heroSfx.kraber), isFinale ? 0.78 : 0.62, 0);
-          this._playHeroAudio(this.heroSfx.shieldBreak, isFinale ? 0.80 : 0.66, 75);
-          this._playHeroAudio(pick(this.heroSfx.headkill), isFinale ? 0.82 : 0.66, 140);
+          this._playHeroAudio(pick(this.heroSfx.kraber), isFinale ? 1.0 : 0.95, 0);
+          this._playHeroAudio(this.heroSfx.shieldBreak, isFinale ? 0.56 : 0.44, 95);
+          this._playHeroAudio(pick(this.heroSfx.headkill), isFinale ? 0.60 : 0.48, 165);
         } else {
-          this._playHeroAudio(pick(this.heroSfx.pk), isFinale ? 0.78 : 0.62, 0);
+          this._playHeroAudio(pick(this.heroSfx.pk), isFinale ? 0.66 : 0.50, 0);
           if (isCrackOnly) {
-            this._playHeroAudio(this.heroSfx.shieldBreak, 0.66, 65);
+            this._playHeroAudio(this.heroSfx.shieldBreak, 0.48, 65);
           } else {
             const pool = Math.random() < 0.55 ? this.heroSfx.headkill : this.heroSfx.killshot;
-            this._playHeroAudio(pick(pool), isFinale ? 0.82 : 0.66, 80);
+            this._playHeroAudio(pick(pool), isFinale ? 0.62 : 0.50, 80);
           }
         }
       }
