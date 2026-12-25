@@ -828,10 +828,10 @@
       this.ensureContext();
       const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
       if (gun === "kraber") {
-        // Kraber: MASSIVE gunshot dominating the mix -> shield break -> headshot+knock
-        this._playHeroAudio(pick(this.heroSfx.kraber), 1.0, 0);
-        this._playHeroAudio(this.heroSfx.shieldBreak, 0.62, 140);
-        this._playHeroAudio(pick(this.heroSfx.headkill), 0.68, 280);
+        // Kraber: punchy heavy gunshot clearly above shield break & headshot
+        this._playHeroAudio(pick(this.heroSfx.kraber), 0.90, 0);
+        this._playHeroAudio(this.heroSfx.shieldBreak, 0.66, 130);
+        this._playHeroAudio(pick(this.heroSfx.headkill), 0.70, 260);
         return { crackedOnly: false, knocked: true, gun: "kraber", kind: "headkill" };
       }
       // Peacekeeper
@@ -884,12 +884,12 @@
         osc2.stop(now + tail + 0.03);
       }
 
-      // 2) Random real Apex gunshot + shield break / headshot / killshot SFX (Kraber slams loudest!)
+      // 2) Random real Apex gunshot + shield break / headshot / killshot SFX (Kraber slightly louder)
       if (vol > 0.01) {
         if (chosenGun === "kraber") {
-          this._playHeroAudio(pick(this.heroSfx.kraber), isFinale ? 1.0 : 0.95, 0);
-          this._playHeroAudio(this.heroSfx.shieldBreak, isFinale ? 0.56 : 0.44, 95);
-          this._playHeroAudio(pick(this.heroSfx.headkill), isFinale ? 0.60 : 0.48, 165);
+          this._playHeroAudio(pick(this.heroSfx.kraber), isFinale ? 0.90 : 0.80, 0);
+          this._playHeroAudio(this.heroSfx.shieldBreak, isFinale ? 0.56 : 0.46, 95);
+          this._playHeroAudio(pick(this.heroSfx.headkill), isFinale ? 0.60 : 0.50, 165);
         } else {
           this._playHeroAudio(pick(this.heroSfx.pk), isFinale ? 0.66 : 0.50, 0);
           if (isCrackOnly) {
