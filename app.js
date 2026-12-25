@@ -117,6 +117,16 @@
   const btnFlick = document.getElementById("btn-flick");
   const btnGas = document.getElementById("btn-gas");
 
+  const modeCausticBtn = document.getElementById("mode-caustic");
+  const modeHeroBtn = document.getElementById("mode-hero");
+  const btnAddHero = document.getElementById("btn-add-hero");
+  const btnHeroUlt = document.getElementById("btn-hero-ult");
+  const heroBtnImg = document.getElementById("hero-btn-img");
+  const heroCountEl = document.getElementById("hero-count");
+  const heroStatsEl = document.getElementById("hero-stats");
+  const statAliveEl = document.getElementById("stat-alive");
+  const statBoxEl = document.getElementById("stat-box");
+
   const btnSettings = document.getElementById("btn-settings");
   const settingsPanel = document.getElementById("settings-panel");
   const btnSettingsClose = document.getElementById("btn-settings-close");
@@ -173,8 +183,13 @@
     dragVelocitySamples: [],
     hasInteracted: false,
     gasFlash: 0,
+    heroFlash: 0,
+    heroFlashKind: "crack",
+    mode: "caustic",
     energy: 0,
     ultRunning: false,
+    heroUltRunning: false,
+    heroUltPhase: "",
     settingsOpen: false,
   };
 
@@ -998,6 +1013,7 @@
 
     const tr = {
       index: idx,
+      eyelet,
       anchorLocal,
       stringMesh,
       sprite,
@@ -1051,6 +1067,548 @@
     if (btnPlaceTrap) btnPlaceTrap.classList.toggle("full", traps.length >= MAX_TRAPS);
   }
   syncTrapCountUi();
+
+  // ---------- Hero Mode: 28 Apex Legends + Death Box ornaments ----------
+  const HERO_ROSTER = Array.isArray(window.HERO_ROSTER) ? window.HERO_ROSTER : [];
+  const DEATHBOX_ASPECT = 1.0787;
+  const MAX_HERO_SLOTS = 32;
+  const heroSlots = [];
+  const heroSprites = [];
+  const heroTexCache = new Map();
+  let heroDeck = [];
+  let heroInitialized = false;
+  let nextPreviewLegend = null;
+
+  const deathboxTex = new THREE.TextureLoader().load("assets/deathbox.png?v=led", (t) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.minFilter = THREE.LinearFilter;
+    t.generateMipmaps = false;
+    t.needsUpdate = true;
+  });
+  deathboxTex.colorSpace = THREE.SRGBColorSpace;
+  deathboxTex.minFilter = THREE.LinearFilter;
+  deathboxTex.generateMipmaps = false;
+
+  function getHeroTexture(legend) {
+    if (!legend) return deathboxTex;
+    if (heroTexCache.has(legend.id)) return heroTexCache.get(legend.id);
+    const t = new THREE.TextureLoader().load(legend.src, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+    });
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.minFilter = THREE.LinearFilter;
+    t.generateMipmaps = false;
+    heroTexCache.set(legend.id, t);
+    return t;
+  }
+
+  function pickNextLegend() {
+    if (!HERO_ROSTER.length) return { id: "wraith", name: "恶灵", src: "assets/heroes/wraith.png", aspect: 0.92 };
+    if (!heroDeck.length) {
+      heroDeck = HERO_ROSTER.slice();
+      for (let i = heroDeck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = heroDeck[i];
+        heroDeck[i] = heroDeck[j];
+        heroDeck[j] = tmp;
+      }
+    }
+    const picked = heroDeck.pop();
+    if (heroBtnImg) heroBtnImg.src = picked.src;
+    return picked;
+  }
+
+  function createHeroSlot(anchorLocal, angleY, baseSize, stringLen, legend, opts = {}) {
+    const idx = heroSlots.length;
+    const eyelet = new THREE.Mesh(eyeletGeo, eyeletMat);
+    eyelet.position.copy(anchorLocal);
+    eyelet.rotation.y = -angleY;
+    eyelet.visible = state.mode === "hero";
+    treeGroup.add(eyelet);
+
+    const stringMesh = new THREE.Mesh(stringGeo, stringMat);
+    stringMesh.visible = state.mode === "hero";
+    scene.add(stringMesh);
+
+    const tex = getHeroTexture(legend);
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        name: "hero_sprite",
+        map: tex,
+        transparent: true,
+        alphaTest: 0.02,
+        depthWrite: false,
+        color: 0xffffff,
+      })
+    );
+    sprite.center.set(0.5, 0.88);
+    sprite.renderOrder = 2;
+    sprite.userData.heroIndex = idx;
+    sprite.visible = state.mode === "hero";
+    scene.add(sprite);
+    heroSprites.push(sprite);
+
+    const slot = {
+      index: idx,
+      eyelet,
+      anchorLocal,
+      stringMesh,
+      sprite,
+      kind: "hero",
+      legend,
+      aspect: legend.aspect || 0.92,
+      cracked: false,
+      baseSize,
+      stringLen,
+      placeScale: opts.popIn ? 0.08 : 1.0,
+      sR: 0, vR: 0, sT: 0, vT: 0,
+      jiggleAngle: 0, jiggleVel: 0,
+      squash: 0, squashVel: 0,
+      phase: opts.phase ?? Math.random() * Math.PI * 2,
+      flutterFreq: opts.flutterFreq ?? (5.2 + Math.random() * 4.0),
+      noteFlash: opts.noteFlash ?? 0,
+      worldAnchor: new THREE.Vector3(),
+      worldBob: new THREE.Vector3(),
+      hoverAmount: 0,
+    };
+    slot.worldAnchor.copy(anchorLocal).applyMatrix4(treeGroup.matrixWorld);
+    slot.worldBob.copy(slot.worldAnchor);
+    slot.worldBob.y -= stringLen;
+    heroSlots.push(slot);
+    return slot;
+  }
+
+  function initHeroModeSlots() {
+    if (heroInitialized) return;
+    heroInitialized = true;
+    for (const tier of TRAP_LAYOUT) {
+      for (let i = 0; i < tier.count; i++) {
+        const a = tier.phase + (i / tier.count) * Math.PI * 2 + (rng() - 0.5) * 0.1;
+        const r = treeOuterRadius(tier.y) * tier.rMul + 0.16;
+        const anchorLocal = new THREE.Vector3(Math.cos(a) * r, tier.y + (rng() - 0.5) * 0.12, Math.sin(a) * r);
+        const legend = pickNextLegend();
+        createHeroSlot(
+          anchorLocal,
+          a,
+          tier.size * 1.12,
+          tier.stringLen + (rng() - 0.5) * 0.06,
+          legend,
+          { phase: rng() * Math.PI * 2 }
+        );
+      }
+    }
+    nextPreviewLegend = pickNextLegend();
+    syncHeroStatsUi();
+  }
+
+  function syncHeroStatsUi() {
+    let alive = 0;
+    let boxes = 0;
+    for (let i = 0; i < heroSlots.length; i++) {
+      if (heroSlots[i].kind === "box") boxes++;
+      else alive++;
+    }
+    if (statAliveEl) statAliveEl.textContent = String(alive);
+    if (statBoxEl) statBoxEl.textContent = String(boxes);
+    if (heroCountEl) heroCountEl.textContent = String(heroSlots.length);
+  }
+
+  function pickNewHeroSpot() {
+    const frontLocalAngle = Math.PI * 0.5 - state.treeAngle;
+    let best = null;
+    let bestScore = -Infinity;
+    const tmpWorld = new THREE.Vector3();
+    for (let k = 0; k < 24; k++) {
+      const u = Math.pow(Math.random(), 0.72);
+      const y = THREE.MathUtils.lerp(1.5, 4.36, u);
+      const r = treeOuterRadius(y) * (0.99 + Math.random() * 0.12) + 0.16;
+      const a = k < 16
+        ? frontLocalAngle + (Math.random() - 0.5) * Math.PI * 0.95
+        : Math.random() * Math.PI * 2;
+      const localPos = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+      tmpWorld.copy(localPos).applyMatrix4(treeGroup.matrixWorld);
+      let minDist = Infinity;
+      for (let i = 0; i < heroSlots.length; i++) {
+        const d = heroSlots[i].anchorLocal.distanceTo(localPos);
+        if (d < minDist) minDist = d;
+      }
+      const frontBonus = tmpWorld.z > 0.25 ? 0.35 : tmpWorld.z > -0.2 ? 0.12 : 0;
+      const score = minDist + frontBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { localPos, angleY: a, y };
+      }
+    }
+    return best;
+  }
+
+  function addOrReplaceHero() {
+    if (state.mode !== "hero") return;
+    initHeroModeSlots();
+    const legend = nextPreviewLegend || pickNextLegend();
+    nextPreviewLegend = pickNextLegend();
+
+    // Priority 1: If any Death Box is hanging on the tree, remove it and hang the new Legend there!
+    const boxes = heroSlots.filter((s) => s.kind === "box");
+    if (boxes.length > 0) {
+      // Prefer replacing a front-facing box so the swap is immediately visible
+      boxes.sort((a, b) => b.worldBob.z - a.worldBob.z);
+      const target = boxes[0];
+      target.kind = "hero";
+      target.legend = legend;
+      target.aspect = legend.aspect || 0.92;
+      target.cracked = false;
+      target.placeScale = 0.12;
+      target.noteFlash = 1.0;
+      target.sprite.material.map = getHeroTexture(legend);
+      target.sprite.material.needsUpdate = true;
+      target.vR = 1.55;
+      target.jiggleVel = (Math.random() > 0.5 ? 1 : -1) * 10.5;
+      target.squashVel = 5.4;
+      music.playDeployToggleSfx();
+      syncHeroStatsUi();
+      showToast(`取下盒子，换上「${legend.name}」挂树！`, 2000);
+      return;
+    }
+
+    // Priority 2: Hang a new Legend on an open canopy slot
+    if (heroSlots.length >= MAX_HERO_SLOTS) {
+      music.playClinkSfx();
+      showToast(`树上已经挂满 ${MAX_HERO_SLOTS} 个英雄啦！先开枪击倒变盒子吧`, 2000);
+      return;
+    }
+    const spot = pickNewHeroSpot();
+    if (!spot) return;
+    const t = THREE.MathUtils.clamp((spot.y - 1.5) / (4.36 - 1.5), 0, 1);
+    const baseSize = THREE.MathUtils.lerp(1.0, 0.72, t);
+    const stringLen = THREE.MathUtils.lerp(0.45, 0.34, t);
+    const slot = createHeroSlot(spot.localPos, spot.angleY, baseSize, stringLen, legend, {
+      popIn: true,
+      noteFlash: 1.0,
+    });
+    slot.vR = 1.65;
+    slot.jiggleVel = (Math.random() > 0.5 ? 1 : -1) * 11.2;
+    slot.squashVel = 5.5;
+    music.playDeployToggleSfx();
+    syncHeroStatsUi();
+    showToast(`已挂上「${legend.name}」！（${heroSlots.length}/${MAX_HERO_SLOTS}）`, 1800);
+  }
+
+  function shootHeroSlot(slot) {
+    if (!slot) return;
+    if (slot.kind === "box") {
+      slot.jiggleVel += (Math.random() > 0.5 ? 1 : -1) * 8.0;
+      slot.squashVel += 3.5;
+      music.playClinkSfx();
+      showToast("这是一个盒子，点「挂英雄」可取下抵消换新英雄！", 1800);
+      return;
+    }
+    // Roll random gun: 50% Peacekeeper, 50% Kraber
+    const gun = Math.random() < 0.5 ? "pk" : "kraber";
+    const result = music.playHeroShot({ gun, isSecondShot: slot.cracked });
+    const dir = Math.random() > 0.5 ? 1 : -1;
+    slot.vR += gun === "kraber" ? 2.4 : 1.7;
+    slot.vT += dir * (gun === "kraber" ? 2.0 : 1.45);
+    slot.jiggleVel += dir * (gun === "kraber" ? 15.5 : 11.5);
+    slot.squashVel += gun === "kraber" ? 7.2 : 5.4;
+    slot.noteFlash = 1.0;
+    state.energy = Math.min(1, state.energy + (result.knocked ? 0.85 : 0.55));
+
+    if (result.crackedOnly) {
+      slot.cracked = true;
+      state.heroFlashKind = "crack";
+      state.heroFlash = 0.92;
+      showToast(`💥 和平霰弹枪击中「${slot.legend.name}」：碎甲！再补一枪击倒！`, 1900);
+      return;
+    }
+
+    // Knocked! Transform Legend into hanging Death Box
+    state.heroFlashKind = "knock";
+    state.heroFlash = 1.15;
+    const prevName = slot.legend ? slot.legend.name : "英雄";
+    slot.kind = "box";
+    slot.cracked = false;
+    slot.aspect = DEATHBOX_ASPECT;
+    slot.placeScale = 0.22;
+    slot.sprite.material.map = deathboxTex;
+    slot.sprite.material.needsUpdate = true;
+    syncHeroStatsUi();
+
+    if (gun === "kraber") {
+      showToast(`☠ 克莱伯一枪爆头碎甲击倒「${prevName}」！已成盒！`, 2200);
+    } else if (result.kind === "headkill") {
+      showToast(`☠ 和平霰弹枪爆头击倒「${prevName}」！已成盒！`, 2100);
+    } else {
+      showToast(`☠ 和平霰弹枪补枪击倒「${prevName}」！已成盒！`, 2100);
+    }
+  }
+
+  let heroUltTimers = [];
+  function clearHeroUltTimers() {
+    heroUltTimers.forEach((id) => clearTimeout(id));
+    heroUltTimers = [];
+    music.stopHeroTimers?.();
+  }
+
+  function fillAllHeroesWave(onDone) {
+    // 1) Collect all 28 Legends shuffled so every single Legend hangs on the tree!
+    const allLegends = HERO_ROSTER.slice();
+    for (let i = allLegends.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = allLegends[i];
+      allLegends[i] = allLegends[j];
+      allLegends[j] = tmp;
+    }
+
+    // Track which legends are already alive on the tree
+    const aliveIds = new Set();
+    heroSlots.forEach((s) => {
+      if (s.kind === "hero" && s.legend) aliveIds.add(s.legend.id);
+    });
+    const missing = allLegends.filter((h) => !aliveIds.has(h.id));
+
+    // Queue actions: revive boxes first, then add open canopy slots until all 28 Legends are alive!
+    const boxes = heroSlots.filter((s) => s.kind === "box");
+    const stepActions = [];
+    let mCursor = 0;
+
+    for (const box of boxes) {
+      const legend = missing[mCursor++] || allLegends[Math.floor(Math.random() * allLegends.length)];
+      stepActions.push(() => {
+        box.kind = "hero";
+        box.legend = legend;
+        box.aspect = legend.aspect || 0.92;
+        box.cracked = false;
+        box.placeScale = 0.14;
+        box.noteFlash = 1.0;
+        box.sprite.material.map = getHeroTexture(legend);
+        box.sprite.material.needsUpdate = true;
+        box.vR = 1.5;
+        box.jiggleVel = (Math.random() > 0.5 ? 1 : -1) * 10;
+        box.squashVel = 5.0;
+        music.playClinkSfx();
+        syncHeroStatsUi();
+      });
+    }
+
+    while (mCursor < missing.length && heroSlots.length + stepActions.filter((a) => a.isAdd).length < MAX_HERO_SLOTS) {
+      const legend = missing[mCursor++];
+      const fn = () => {
+        const spot = pickNewHeroSpot();
+        if (!spot) return;
+        const t = THREE.MathUtils.clamp((spot.y - 1.5) / (4.36 - 1.5), 0, 1);
+        const baseSize = THREE.MathUtils.lerp(0.98, 0.72, t);
+        const stringLen = THREE.MathUtils.lerp(0.45, 0.34, t);
+        const slot = createHeroSlot(spot.localPos, spot.angleY, baseSize, stringLen, legend, {
+          popIn: true,
+          noteFlash: 1.0,
+        });
+        slot.vR = 1.6;
+        slot.jiggleVel = (Math.random() > 0.5 ? 1 : -1) * 10.5;
+        slot.squashVel = 5.2;
+        music.playClinkSfx();
+        syncHeroStatsUi();
+      };
+      fn.isAdd = true;
+      stepActions.push(fn);
+    }
+
+    const stepMs = 42;
+    stepActions.forEach((fn, i) => {
+      heroUltTimers.push(setTimeout(() => {
+        if (!state.heroUltRunning || state.mode !== "hero") return;
+        fn();
+      }, i * stepMs));
+    });
+
+    const totalFillMs = stepActions.length * stepMs + 480;
+    heroUltTimers.push(setTimeout(() => {
+      if (!state.heroUltRunning || state.mode !== "hero") return;
+      if (typeof onDone === "function") onDone();
+    }, totalFillMs));
+  }
+
+  function triggerHeroUltimate() {
+    if (state.mode !== "hero") return;
+    if (state.heroUltRunning) {
+      showToast("挂！外挂绝招执行中…", 1400);
+      return;
+    }
+    initHeroModeSlots();
+    state.heroUltRunning = true;
+    state.heroUltPhase = "spin";
+    if (btnHeroUlt) btnHeroUlt.classList.add("casting");
+    clearHeroUltTimers();
+
+    // STAGE 1: Pause BGM and spin the tree FIRST (no shooting yet!)
+    music.suspendForUlt();
+    syncMusicUi();
+    showToast("挂！蓄势旋转中…", 1200);
+    state.angularVel = 6.2;
+    state.heroFlashKind = "crack";
+    state.heroFlash = 0.5;
+
+    // STAGE 2 (after 900ms spin): Hang ALL 28 Legends onto the tree in a fast wave!
+    heroUltTimers.push(setTimeout(() => {
+      if (!state.heroUltRunning || state.mode !== "hero") return;
+      state.heroUltPhase = "fill";
+      syncMusicUi();
+      showToast("挂满全部 28 位英雄！锁定中…", 1800);
+      state.angularVel = 1.6;
+
+      fillAllHeroesWave(() => {
+        // STAGE 3: ONLY AFTER spinning + hanging all 28 Legends, start firing!
+        if (!state.heroUltRunning || state.mode !== "hero") return;
+        state.heroUltPhase = "shoot";
+        syncMusicUi();
+        showToast("挂！开始外挂扫射演奏《铃儿响叮当》！", 2400);
+        state.angularVel = 0.9;
+        state.heroFlashKind = "knock";
+        state.heroFlash = 0.72;
+
+        let tBeats = 0;
+        CHORUS_NOTES.forEach(([noteName, durBeats, vel], idx) => {
+          const isLast = idx === CHORUS_NOTES.length - 1;
+          const delayMs = tBeats * CHORUS_SPB * 1000;
+          const durSec = durBeats * CHORUS_SPB;
+          heroUltTimers.push(setTimeout(() => {
+            if (!state.heroUltRunning || state.mode !== "hero") return;
+            const aliveList = heroSlots.filter((s) => s.kind === "hero");
+            const pool = aliveList.length ? aliveList : heroSlots;
+            const target = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+            const gun = Math.random() < 0.5 ? "pk" : "kraber";
+            const isCrackOnly = gun === "pk" && target && target.kind === "hero" && !target.cracked;
+
+            music.playHeroChorusNote(noteName, durSec, vel, { gun, isCrackOnly, isFinale: isLast });
+
+            if (isLast) {
+              state.angularVel = 4.6;
+              state.heroFlashKind = "knock";
+              state.heroFlash = 1.25;
+              heroSlots.forEach((s) => {
+                s.vR += 1.6;
+                s.jiggleVel += (s.index % 2 === 0 ? 1 : -1) * 12;
+                s.squashVel += 5.5;
+                s.noteFlash = 1.0;
+              });
+              showToast("圣诞快乐… 全员成盒！", 2200);
+            } else if (target) {
+              const dir = Math.random() > 0.5 ? 1 : -1;
+              target.vR += gun === "kraber" ? 2.1 : 1.5;
+              target.vT += dir * 1.4;
+              target.jiggleVel += dir * (gun === "kraber" ? 14 : 10);
+              target.squashVel += 5.5;
+              target.noteFlash = 1.0;
+              state.energy = Math.min(1, state.energy + 0.58 * vel);
+
+              if (target.kind === "hero") {
+                if (isCrackOnly) {
+                  target.cracked = true;
+                  state.heroFlashKind = "crack";
+                  state.heroFlash = Math.max(state.heroFlash, 0.55);
+                } else {
+                  target.kind = "box";
+                  target.cracked = false;
+                  target.aspect = DEATHBOX_ASPECT;
+                  target.placeScale = 0.25;
+                  target.sprite.material.map = deathboxTex;
+                  target.sprite.material.needsUpdate = true;
+                  state.heroFlashKind = "knock";
+                  state.heroFlash = Math.max(state.heroFlash, 0.72);
+                  syncHeroStatsUi();
+                }
+              }
+            }
+          }, delayMs));
+          tBeats += durBeats;
+        });
+
+        const endMs = (tBeats + 2.0) * CHORUS_SPB * 1000;
+        heroUltTimers.push(setTimeout(() => {
+          state.heroUltRunning = false;
+          state.heroUltPhase = "";
+          if (btnHeroUlt) btnHeroUlt.classList.remove("casting");
+          music.resumeAfterUlt();
+          syncMusicUi();
+          showToast("挂！演奏完毕，回归《铃儿响叮当》！", 2000);
+        }, endMs));
+      });
+    }, 900));
+  }
+
+  function setMode(mode) {
+    if (mode !== "caustic" && mode !== "hero") return;
+    if (state.mode === mode) return;
+    state.mode = mode;
+
+    // Cancel any active Caustic or Hero Ult cleanly when switching away
+    if (mode === "hero" && state.ultRunning) {
+      clearUltTimers();
+      state.ultRunning = false;
+      if (btnUlt) btnUlt.classList.remove("casting");
+      music.cancelUltVoice?.();
+      music.finishUltChorus?.();
+    }
+    if (mode === "caustic" && state.heroUltRunning) {
+      clearHeroUltTimers();
+      state.heroUltRunning = false;
+      if (btnHeroUlt) btnHeroUlt.classList.remove("casting");
+      music.resumeAfterUlt();
+    }
+
+    const isHero = mode === "hero";
+    if (isHero) initHeroModeSlots();
+
+    if (modeCausticBtn) {
+      modeCausticBtn.classList.toggle("active", !isHero);
+      modeCausticBtn.setAttribute("aria-selected", isHero ? "false" : "true");
+    }
+    if (modeHeroBtn) {
+      modeHeroBtn.classList.toggle("active", isHero);
+      modeHeroBtn.setAttribute("aria-selected", isHero ? "true" : "false");
+    }
+
+    if (btnPlaceTrap) btnPlaceTrap.hidden = isHero;
+    if (btnUlt) btnUlt.hidden = isHero;
+    if (btnGas) btnGas.hidden = isHero;
+    if (btnAddHero) btnAddHero.hidden = !isHero;
+    if (btnHeroUlt) btnHeroUlt.hidden = !isHero;
+    if (heroStatsEl) heroStatsEl.hidden = !isHero;
+
+    for (let i = 0; i < traps.length; i++) {
+      const tr = traps[i];
+      tr.sprite.visible = !isHero;
+      tr.stringMesh.visible = !isHero;
+      if (tr.eyelet) tr.eyelet.visible = !isHero;
+    }
+    for (let i = 0; i < MAX_GAS; i++) {
+      if (isHero) gasParticles[i].sprite.visible = false;
+    }
+    noxFloorPool.visible = !isHero;
+    for (let i = 0; i < heroSlots.length; i++) {
+      const hs = heroSlots[i];
+      hs.sprite.visible = isHero;
+      hs.stringMesh.visible = isHero;
+      if (hs.eyelet) hs.eyelet.visible = isHero;
+    }
+
+    state.gasFlash = 0;
+    state.heroFlash = 0;
+    if (gasVignette) {
+      gasVignette.classList.remove("hero-crack", "hero-knock");
+      gasVignette.style.opacity = "0";
+    }
+    if (hintPill) {
+      hintPill.textContent = isHero
+        ? "拖拽旋转 · 点英雄开枪 · 碎甲→击倒变盒子 · Q 挂英雄"
+        : "拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · Q 挂毒气罐 · Z 放绝招";
+    }
+    music.playDeployToggleSfx();
+    showToast(isHero ? "已切换为「英雄模式」：点击英雄开枪碎甲/成盒！" : "已切换回「毒气屁男」模式！", 2000);
+  }
 
   function pickNewTrapSpot() {
     // Prefer camera-facing front hemisphere so new trap visibly drops right into view
@@ -1481,6 +2039,7 @@
   let hoveredTrap = null;
 
   function pickTrap(clientX, clientY) {
+    if (state.mode !== "caustic") return null;
     const rect = canvas.getBoundingClientRect();
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -1489,6 +2048,18 @@
     if (!hits.length) return null;
     const idx = hits[0].object.userData.trapIndex;
     return traps[idx] || null;
+  }
+
+  function pickHeroSlot(clientX, clientY) {
+    if (state.mode !== "hero") return null;
+    const rect = canvas.getBoundingClientRect();
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(heroSprites, false);
+    if (!hits.length) return null;
+    const idx = hits[0].object.userData.heroIndex;
+    return heroSlots[idx] || null;
   }
 
   function markInteracted() {
@@ -1533,7 +2104,7 @@
       state.camPitch = THREE.MathUtils.clamp(state.camPitch + dy * 0.0042, -0.15, 0.65);
       updateCamera();
     } else {
-      const hit = pickTrap(e.clientX, e.clientY);
+      const hit = state.mode === "hero" ? pickHeroSlot(e.clientX, e.clientY) : pickTrap(e.clientX, e.clientY);
       if (hit !== hoveredTrap) {
         hoveredTrap = hit;
         canvas.style.cursor = hit ? "pointer" : "grab";
@@ -1547,10 +2118,15 @@
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
 
     if (state.dragDistance < 6) {
-      const hit = pickTrap(e.clientX, e.clientY);
-      if (hit) {
-        triggerTrapBurst(hit, false);
-        showToast("嘶—— 屁罐被你摇响了！", 1400);
+      if (state.mode === "hero") {
+        const hs = pickHeroSlot(e.clientX, e.clientY);
+        if (hs) shootHeroSlot(hs);
+      } else {
+        const hit = pickTrap(e.clientX, e.clientY);
+        if (hit) {
+          triggerTrapBurst(hit, false);
+          showToast("嘶—— 屁罐被你摇响了！", 1400);
+        }
       }
     }
     state.dragVelocitySamples = [];
@@ -1670,7 +2246,15 @@
     btnMusic.classList.toggle("playing", playing && !pausedByUlt);
     btnMusic.classList.toggle("ult-paused", pausedByUlt);
     if (pausedByUlt) {
-      musicLabel.textContent = ultVoice ? "绝招语音中" : "绝招合唱中";
+      musicLabel.textContent = state.heroUltRunning
+        ? (state.heroUltPhase === "spin"
+          ? "挂！蓄势旋转"
+          : state.heroUltPhase === "fill"
+            ? "挂！挂满全员"
+            : "挂！合唱中")
+        : ultVoice
+          ? "绝招语音中"
+          : "绝招合唱中";
     } else {
       musicLabel.textContent = playing ? "铃儿响叮当" : "点此响叮当";
     }
@@ -1714,6 +2298,10 @@
     music.playSpinArmSfx();
   });
 
+  if (modeCausticBtn) modeCausticBtn.addEventListener("click", () => setMode("caustic"));
+  if (modeHeroBtn) modeHeroBtn.addEventListener("click", () => setMode("hero"));
+  if (btnAddHero) btnAddHero.addEventListener("click", addOrReplaceHero);
+  if (btnHeroUlt) btnHeroUlt.addEventListener("click", triggerHeroUltimate);
   if (btnPlaceTrap) btnPlaceTrap.addEventListener("click", placeExtraTrap);
   btnUlt.addEventListener("click", triggerUltimate);
   btnGas.addEventListener("click", triggerAllGasWave);
@@ -1729,11 +2317,13 @@
       e.preventDefault();
       btnAutoRotate.click();
     } else if (e.key === "q" || e.key === "Q") {
-      placeExtraTrap();
+      if (state.mode === "hero") addOrReplaceHero();
+      else placeExtraTrap();
     } else if (e.key === "z" || e.key === "Z") {
-      triggerUltimate();
+      if (state.mode === "hero") triggerHeroUltimate();
+      else triggerUltimate();
     } else if (e.key === "g" || e.key === "G") {
-      triggerAllGasWave();
+      if (state.mode === "caustic") triggerAllGasWave();
     } else if (e.key === "ArrowLeft") {
       if (tag === "INPUT") return;
       state.angularVel = Math.max(-8, state.angularVel - 2.2);
@@ -1803,13 +2393,20 @@
     starCoreMat.color.setHSL(0.25, 1.0, 0.58 + energy * 0.22);
 
     state.gasFlash = Math.max(0, state.gasFlash - dt * 0.55);
-    noxFloorPool.material.opacity = Math.min(
-      0.76,
-      (0.22 + Math.sin(elapsed * 1.9) * 0.06 + energy * 0.16 + state.gasFlash * 0.36) * density.floorGlowMul
-    );
+    state.heroFlash = Math.max(0, state.heroFlash - dt * 1.45);
+    noxFloorPool.material.opacity = state.mode === "caustic"
+      ? Math.min(0.76, (0.22 + Math.sin(elapsed * 1.9) * 0.06 + energy * 0.16 + state.gasFlash * 0.36) * density.floorGlowMul)
+      : 0;
     floorPool.material.opacity = 0.44 + energy * 0.18;
     if (gasVignette) {
-      gasVignette.style.opacity = Math.min(0.88, state.gasFlash * 0.56).toFixed(3);
+      if (state.mode === "hero") {
+        gasVignette.classList.toggle("hero-crack", state.heroFlashKind === "crack");
+        gasVignette.classList.toggle("hero-knock", state.heroFlashKind === "knock");
+        gasVignette.style.opacity = Math.min(0.88, state.heroFlash * 0.65).toFixed(3);
+      } else {
+        gasVignette.classList.remove("hero-crack", "hero-knock");
+        gasVignette.style.opacity = Math.min(0.88, state.gasFlash * 0.56).toFixed(3);
+      }
     }
 
     // Twinkling fairy light halos
@@ -1836,8 +2433,9 @@
     const aspect = camera.aspect;
     const subDt = dt / 2;
 
-    for (let i = 0; i < traps.length; i++) {
-      const tr = traps[i];
+    const activeList = state.mode === "hero" ? heroSlots : traps;
+    for (let i = 0; i < activeList.length; i++) {
+      const tr = activeList[i];
       const L = tr.stringLen;
       tr.worldAnchor.copy(tr.anchorLocal).applyMatrix4(treeGroup.matrixWorld);
       const rA = Math.hypot(tr.worldAnchor.x, tr.worldAnchor.z);
@@ -1881,7 +2479,7 @@
         );
         tr.jiggleVel += (-135 * (tr.jiggleAngle - whipTarget) - 5.8 * tr.jiggleVel) * subDt;
         tr.jiggleAngle += tr.jiggleVel * subDt;
-        const sqExc = (Math.abs(alpha) * 0.015 + (tr.gasTimer > 0 ? 0.08 * Math.sin(elapsed * 32) : 0)) * jSens;
+        const sqExc = (Math.abs(alpha) * 0.015 + ((tr.gasTimer || 0) > 0 ? 0.08 * Math.sin(elapsed * 32) : 0)) * jSens;
         tr.squashVel += (-180 * (tr.squash - sqExc) - 7.5 * tr.squashVel) * subDt;
         tr.squash += tr.squashVel * subDt;
       }
@@ -1916,6 +2514,34 @@
       const sz = tr.baseSize * tr.placeScale * (1 + tr.hoverAmount * 0.14 + tr.noteFlash * 0.22);
       const sx = Math.max(0.75, 1 + tr.squash * 0.32);
       const sy = Math.max(0.75, 1 - tr.squash * 0.25);
+
+      if (state.mode === "hero") {
+        const aspectRatio = tr.aspect || 0.95;
+        const hScale = tr.kind === "box" ? sz * 0.92 : sz * 1.1;
+        tr.sprite.scale.set(hScale * aspectRatio * sx, hScale * sy, 1);
+        const pulse = 0.04 * Math.sin(elapsed * 2.8 + tr.phase);
+        if (tr.cracked) {
+          tr.sprite.material.color.setRGB(
+            1.28 + tr.noteFlash * 0.25,
+            0.84 + pulse,
+            0.86 + pulse
+          );
+        } else if (tr.kind === "box") {
+          tr.sprite.material.color.setRGB(
+            1.08 + pulse + tr.noteFlash * 0.2,
+            1.02 + pulse + tr.noteFlash * 0.15,
+            1.14 + pulse + tr.noteFlash * 0.25
+          );
+        } else {
+          tr.sprite.material.color.setRGB(
+            1.04 + pulse + tr.noteFlash * 0.25,
+            1.04 + pulse + tr.noteFlash * 0.25,
+            1.08 + pulse + tr.noteFlash * 0.28
+          );
+        }
+        continue;
+      }
+
       tr.sprite.scale.set(sz * TRAP_SCALE_H * TRAP_ASPECT * sx, sz * TRAP_SCALE_H * sy, 1);
 
       const idleGlow = 0.04 * Math.sin(elapsed * 2.6 + tr.phase);

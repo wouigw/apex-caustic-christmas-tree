@@ -115,6 +115,253 @@ body {
   margin-top: 2px;
 }
 
+/* Top-center mode switcher pill */
+.mode-switch {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  z-index: 16;
+}
+
+.mode-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mode-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mode-btn.active[data-mode="caustic"] {
+  background: rgba(145, 255, 56, 0.22);
+  border-color: rgba(145, 255, 56, 0.65);
+  color: #d8ff9f;
+  box-shadow: 0 0 14px rgba(145, 255, 56, 0.22);
+}
+
+.mode-btn.active[data-mode="hero"] {
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.38), rgba(56, 189, 248, 0.32));
+  border-color: rgba(196, 148, 255, 0.78);
+  color: #f3e8ff;
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.32);
+}
+
+/* Hero mode dock controls */
+.hero-add-btn {
+  appearance: none;
+  position: relative;
+  height: 44px;
+  margin: -4px 4px;
+  padding: 0 14px 0 8px;
+  border: 1.5px solid rgba(192, 132, 252, 0.72);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, rgba(58, 24, 92, 0.92), rgba(20, 44, 72, 0.94));
+  color: #f5ecff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 16px rgba(168, 85, 247, 0.32);
+  transition: transform 0.14s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.hero-add-btn[hidden],
+.hero-ult-btn[hidden],
+.hero-stats-pill[hidden],
+.tactical-btn[hidden],
+.ult-btn[hidden],
+.nox-btn[hidden] {
+  display: none !important;
+}
+
+/* Hero mode elevated Ultimate button: custom triangle 「挂！」 icon [Z] */
+.hero-ult-btn {
+  appearance: none;
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin: -22px 6px -6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.16s ease, filter 0.18s ease;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(226, 255, 48, 0.48));
+}
+
+.hero-ult-btn img {
+  width: 66px;
+  height: 64px;
+  object-fit: contain;
+  pointer-events: none;
+  position: relative;
+  z-index: 2;
+  animation: ult-idle-breathe 2.4s ease-in-out infinite;
+}
+
+.hero-ult-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(226, 255, 48, 0.28) 0%, rgba(180, 255, 48, 0) 70%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.hero-ult-btn:hover {
+  transform: translateY(-3px) scale(1.07);
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 22px rgba(236, 255, 68, 0.9));
+}
+
+.hero-ult-btn:active {
+  transform: translateY(0) scale(0.95);
+}
+
+.hero-ult-btn.casting {
+  filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 28px rgba(255, 226, 68, 0.98));
+  cursor: wait;
+}
+
+.hero-ult-btn.casting img {
+  animation: ult-cast-pulse 0.34s ease-in-out infinite alternate;
+}
+
+.hero-ult-btn.casting .hero-ult-ring {
+  border: 2.2px solid rgba(236, 255, 68, 0.9);
+  box-shadow: 0 0 20px rgba(226, 255, 48, 0.75);
+  animation: ult-ring-spin 0.85s linear infinite;
+}
+
+.hero-ult-btn.casting .ult-key {
+  background: #e6ff42;
+  color: #151a08;
+}
+
+.hero-add-btn img {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.hero-add-btn:hover {
+  transform: translateY(-2px) scale(1.03);
+  border-color: #e2beff;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55), 0 0 22px rgba(192, 132, 252, 0.55);
+}
+
+.hero-add-btn:active {
+  transform: scale(0.95);
+}
+
+.hero-btn-key {
+  min-width: 17px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(245, 236, 255, 0.94);
+  color: #1e0f2e;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+
+.hero-btn-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #c084fc;
+  color: #140822;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.hero-stats-pill {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 24, 38, 0.82);
+  border: 1px solid rgba(192, 132, 252, 0.34);
+  color: rgba(235, 224, 252, 0.86);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hero-stats-pill b {
+  color: #e9d5ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-stats-pill .sep {
+  opacity: 0.45;
+}
+
+/* Shield break screen-edge flash in Hero Mode */
+.gas-vignette.hero-crack {
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(96, 198, 255, 0) 36%,
+    rgba(56, 189, 248, 0.22) 72%,
+    rgba(168, 85, 247, 0.56) 100%
+  );
+}
+
+.gas-vignette.hero-knock {
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(255, 92, 92, 0) 36%,
+    rgba(239, 68, 68, 0.24) 72%,
+    rgba(190, 24, 93, 0.56) 100%
+  );
+}
+
 /* Interaction hint */
 .hint-pill {
   position: fixed;

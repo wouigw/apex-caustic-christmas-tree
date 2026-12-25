@@ -143,6 +143,16 @@
       this._ultVoiceTimer = null;
       this._ultVoiceDone = null;
 
+      // Hero mode SFX (Peacekeeper, Kraber, Shield Break, Headkill, Killshot)
+      this.heroSfx = {
+        shieldBreak: "audio/hero/shield_break.mp3",
+        pk: ["audio/hero/pk_01.mp3", "audio/hero/pk_02.mp3"],
+        kraber: ["audio/hero/kraber_01.mp3"],
+        headkill: [1, 2, 3, 4].map((i) => `audio/hero/headkill_0${i}.mp3`),
+        killshot: [1, 2, 3, 4].map((i) => `audio/hero/killshot_0${i}.mp3`),
+      };
+      this._heroTimers = [];
+
       // Real Apex Caustic SFX buffers (decoded from window.CAUSTIC_SFX base64 MP3)
       this.sfxBuffers = {};
       this.sfxDecodeStarted = false;
@@ -788,6 +798,113 @@
 
     playTrapArmIntroSfx() {
       this._playSfxBuffer("trapArm", { gain: 0.28 });
+    }
+
+    _playHeroAudio(src, gainMul = 1.0, delayMs = 0) {
+      const fire = () => {
+        try {
+          const a = new Audio(src);
+          a.preload = "auto";
+          a.volume = Math.max(0, Math.min(1, this.gasVolume * gainMul));
+          const p = a.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch (_) {}
+      };
+      if (delayMs > 0) {
+        const id = setTimeout(() => {
+          this._heroTimers = this._heroTimers.filter((x) => x !== id);
+          fire();
+        }, delayMs);
+        this._heroTimers.push(id);
+      } else {
+        fire();
+      }
+    }
+
+    // Play Hero mode gun shot + shield break / headshot / killshot combo
+    playHeroShot({ gun, isSecondShot }) {
+      this.ensureContext();
+      const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+      if (gun === "kraber") {
+        // Kraber: gunshot -> shield break -> headshot+knock chained (balanced loudness!)
+        this._playHeroAudio(pick(this.heroSfx.kraber), 0.92, 0);
+        this._playHeroAudio(this.heroSfx.shieldBreak, 0.98, 95);
+        this._playHeroAudio(pick(this.heroSfx.headkill), 0.98, 210);
+        return { crackedOnly: false, knocked: true, gun: "kraber", kind: "headkill" };
+      }
+      // Peacekeeper
+      this._playHeroAudio(pick(this.heroSfx.pk), 0.92, 0);
+      if (!isSecondShot) {
+        // First shot with Peacekeeper: shield break only!
+        this._playHeroAudio(this.heroSfx.shieldBreak, 0.98, 85);
+        return { crackedOnly: true, knocked: false, gun: "pk", kind: "crack" };
+      }
+      // Second shot (any gun): random headshot+knock OR body knock
+      const useHead = Math.random() < 0.55;
+      const pool = useHead ? this.heroSfx.headkill : this.heroSfx.killshot;
+      this._playHeroAudio(pick(pool), 0.98, 110);
+      return { crackedOnly: false, knocked: true, gun: "pk", kind: useHead ? "headkill" : "killshot" };
+    }
+
+    // Play a single rhythmic Hero-mode Ult note: random Peacekeeper/Kraber shot + crack/killshot
+    // layered with a crisp tuned chime note so Jingle Bells is unmistakably audible!
+    playHeroChorusNote(noteName, durSec = 0.32, vel = 0.95, { gun, isCrackOnly, isFinale = false } = {}) {
+      const ctx = this.ensureContext();
+      const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+      const chosenGun = gun || (Math.random() < 0.5 ? "pk" : "kraber");
+      const vol = this.gasVolume;
+
+      // 1) Crisp tuned bell/ping note (uses sfxVolGain so Gas volume slider controls it!)
+      const freq = noteToFreq(noteName);
+      if (ctx && freq) {
+        const now = ctx.currentTime;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const env = ctx.createGain();
+        osc1.type = "triangle";
+        osc2.type = "sine";
+        osc1.frequency.setValueAtTime(freq, now);
+        osc2.frequency.setValueAtTime(freq * 2, now);
+        const g2 = ctx.createGain();
+        g2.gain.value = 0.28;
+        const peak = (isFinale ? 0.36 : 0.28) * vel;
+        const tail = Math.max(0.24, Math.min(durSec * 1.1, 0.95));
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(peak, now + 0.008);
+        env.gain.exponentialRampToValueAtTime(peak * 0.35, now + 0.09);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + tail);
+        osc1.connect(env);
+        osc2.connect(g2).connect(env);
+        env.connect(this.sfxVolGain || this.comp);
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + tail + 0.03);
+        osc2.stop(now + tail + 0.03);
+      }
+
+      // 2) Random real Apex gunshot + shield break / headshot / killshot SFX (balanced RMS)
+      if (vol > 0.01) {
+        if (chosenGun === "kraber") {
+          this._playHeroAudio(pick(this.heroSfx.kraber), isFinale ? 0.78 : 0.62, 0);
+          this._playHeroAudio(this.heroSfx.shieldBreak, isFinale ? 0.80 : 0.66, 75);
+          this._playHeroAudio(pick(this.heroSfx.headkill), isFinale ? 0.82 : 0.66, 140);
+        } else {
+          this._playHeroAudio(pick(this.heroSfx.pk), isFinale ? 0.78 : 0.62, 0);
+          if (isCrackOnly) {
+            this._playHeroAudio(this.heroSfx.shieldBreak, 0.66, 65);
+          } else {
+            const pool = Math.random() < 0.55 ? this.heroSfx.headkill : this.heroSfx.killshot;
+            this._playHeroAudio(pick(pool), isFinale ? 0.82 : 0.66, 80);
+          }
+        }
+      }
+      this.energy = Math.min(1, this.energy + 0.62 * vel);
+      return chosenGun;
+    }
+
+    stopHeroTimers() {
+      for (const id of this._heroTimers) clearTimeout(id);
+      this._heroTimers = [];
     }
 
     // ---------- ULTIMATE: suspend BGM & play studio-clean audio/gas_jingle_chorus.mp3 ----------

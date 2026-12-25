@@ -19,6 +19,12 @@
     </div>
   </div>
 
+  <!-- Mode switcher pill (top-center): Caustic Gas Mode vs Apex Legends Hero Mode -->
+  <div class="mode-switch" id="mode-switch" role="tablist" aria-label="切换模式">
+    <button class="mode-btn active" id="mode-caustic" type="button" data-mode="caustic" role="tab" aria-selected="true">☢ 毒气屁男</button>
+    <button class="mode-btn" id="mode-hero" type="button" data-mode="hero" role="tab" aria-selected="false">🎯 英雄模式</button>
+  </div>
+
   <!-- Interaction hint -->
   <div class="hint-pill" id="hint-pill">拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · Q 挂毒气罐 · Z 放绝招</div>
 
@@ -73,6 +79,27 @@
       <span class="tactical-count" id="trap-count" aria-hidden="true">16</span>
     </button>
 
+    <!-- Hero mode buttons (shown only in Hero mode) -->
+    <button class="hero-add-btn" id="btn-add-hero" type="button" aria-label="挂英雄 (快捷键 Q)" title="往树上挂一个随机英雄；如果树上有盒子会先取下盒子替换成英雄 (Q)" hidden>
+      <img id="hero-btn-img" src="assets/heroes/wraith.png" alt="英雄图标" draggable="false" />
+      <span class="hero-btn-label">挂英雄</span>
+      <span class="hero-btn-key" aria-hidden="true">Q</span>
+      <span class="hero-btn-count" id="hero-count" aria-hidden="true">16</span>
+    </button>
+
+    <!-- Hero mode Ultimate button: 「挂！」 gun/knock Jingle Bells chorus [Z] -->
+    <button class="hero-ult-btn" id="btn-hero-ult" type="button" aria-label="挂！绝招：暂停BGM → 旋转挂满全部28位英雄 → 枪声与击倒声合唱铃儿响叮当 (快捷键 Z)" title="挂！暂停BGM → 旋转挂满全部28位英雄 → 全自动随机和平/克莱伯开枪演奏《铃儿响叮当》！ (Z)" hidden>
+      <span class="hero-ult-ring" aria-hidden="true"></span>
+      <img id="hero-ult-icon-img" src="assets/hero_ult_icon.png" alt="外挂绝招图标" draggable="false" />
+      <span class="ult-key" aria-hidden="true">Z</span>
+    </button>
+
+    <div class="hero-stats-pill" id="hero-stats" hidden>
+      <span>存活 <b id="stat-alive">16</b></span>
+      <span class="sep">·</span>
+      <span>盒子 <b id="stat-box">0</b></span>
+    </div>
+
     <!-- Center: Apex Caustic Ultimate icon [Z] -->
     <button class="ult-btn" id="btn-ult" type="button" aria-label="终极绝招：屁罐合唱铃儿响叮当 (快捷键 Z)" title="终极绝招：暂停BGM → 大爆毒气 → 屁罐依次喷出铃儿响叮当！ (Z)">
       <span class="ult-ring" aria-hidden="true"></span>
@@ -100,6 +127,7 @@
   <!-- Local offline-compatible scripts (works cleanly over file:// AND http://) -->
   <script src="vendor/three.bundle.js"></script>
   <script src="assets-data.js"></script>
+  <script src="heroes-data.js"></script>
   <script src="sfx-data.js"></script>
   <script src="music.js"></script>
   <script src="app.js"></script>
