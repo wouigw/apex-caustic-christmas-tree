@@ -205,7 +205,7 @@
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.24;
+  renderer.toneMappingExposure = 1.38;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
@@ -1071,7 +1071,7 @@
 
   // ---------- Hero Mode: 28 Apex Legends + Death Box ornaments ----------
   const HERO_ROSTER = Array.isArray(window.HERO_ROSTER) ? window.HERO_ROSTER : [];
-  const DEATHBOX_ASPECT = 1.0787;
+  const DEATHBOX_ASPECT = 1.0764;
   const MAX_HERO_SLOTS = 32;
   const heroSlots = [];
   const heroSprites = [];
@@ -1080,7 +1080,7 @@
   let heroInitialized = false;
   let nextPreviewLegend = null;
 
-  const deathboxTex = new THREE.TextureLoader().load("assets/deathbox.png?v=led", (t) => {
+  const deathboxTex = new THREE.TextureLoader().load("assets/deathbox.png?v=led2", (t) => {
     t.colorSpace = THREE.SRGBColorSpace;
     t.minFilter = THREE.LinearFilter;
     t.generateMipmaps = false;
@@ -1140,7 +1140,7 @@
         name: "hero_sprite",
         map: tex,
         transparent: true,
-        alphaTest: 0.02,
+        alphaTest: 0.004,
         depthWrite: false,
         color: 0xffffff,
       })
@@ -2576,26 +2576,26 @@
 
       if (state.mode === "hero") {
         const aspectRatio = tr.aspect || 0.95;
-        const hScale = tr.kind === "box" ? sz * 0.92 : sz * 1.1;
+        const hScale = tr.kind === "box" ? sz * 1.04 : sz * 1.26;
         tr.sprite.scale.set(hScale * aspectRatio * sx, hScale * sy, 1);
-        const pulse = 0.04 * Math.sin(elapsed * 2.8 + tr.phase);
+        const pulse = 0.06 * Math.sin(elapsed * 2.8 + tr.phase);
         if (tr.cracked) {
           tr.sprite.material.color.setRGB(
-            1.28 + tr.noteFlash * 0.25,
-            0.84 + pulse,
-            0.86 + pulse
+            1.48 + tr.noteFlash * 0.3,
+            0.92 + pulse,
+            0.95 + pulse
           );
         } else if (tr.kind === "box") {
           tr.sprite.material.color.setRGB(
-            1.08 + pulse + tr.noteFlash * 0.2,
-            1.02 + pulse + tr.noteFlash * 0.15,
-            1.14 + pulse + tr.noteFlash * 0.25
+            1.24 + pulse + tr.noteFlash * 0.25,
+            1.16 + pulse + tr.noteFlash * 0.2,
+            1.34 + pulse + tr.noteFlash * 0.28
           );
         } else {
           tr.sprite.material.color.setRGB(
-            1.04 + pulse + tr.noteFlash * 0.25,
-            1.04 + pulse + tr.noteFlash * 0.25,
-            1.08 + pulse + tr.noteFlash * 0.28
+            1.26 + pulse + tr.noteFlash * 0.28,
+            1.28 + pulse + tr.noteFlash * 0.28,
+            1.34 + pulse + tr.noteFlash * 0.32
           );
         }
         continue;
