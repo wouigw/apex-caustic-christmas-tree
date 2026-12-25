@@ -210,7 +210,7 @@
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x071520);
-  scene.fog = new THREE.FogExp2(0x081924, 0.036);
+  scene.fog = new THREE.FogExp2(0x081924, 0.011);
 
   const camera = new THREE.PerspectiveCamera(
     44,
@@ -351,6 +351,12 @@
     [0.48, "rgba(255,220,140,0.24)"],
     [1.0, "rgba(255,200,100,0.0)"],
   ]);
+  const heroGlowTex = makeRadialTexture([
+    [0.0, "rgba(255,255,255,0.88)"],
+    [0.26, "rgba(255,255,255,0.52)"],
+    [0.56, "rgba(255,255,255,0.16)"],
+    [1.0, "rgba(255,255,255,0.0)"],
+  ], 128);
   const snowTex = makeRadialTexture([
     [0.0, "rgba(255,255,255,1.0)"],
     [0.42, "rgba(232,246,255,0.85)"],
@@ -1134,6 +1140,24 @@
     stringMesh.visible = state.mode === "hero";
     scene.add(stringMesh);
 
+    const glowSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        name: "hero_glow",
+        map: heroGlowTex,
+        color: 0x6bf7ff,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        toneMapped: false,
+      })
+    );
+    glowSprite.center.set(0.5, 0.72);
+    glowSprite.renderOrder = 2;
+    glowSprite.visible = state.mode === "hero";
+    scene.add(glowSprite);
+
     const tex = getHeroTexture(legend);
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -1142,11 +1166,13 @@
         transparent: true,
         alphaTest: 0.004,
         depthWrite: false,
+        fog: false,
+        toneMapped: false,
         color: 0xffffff,
       })
     );
     sprite.center.set(0.5, 0.88);
-    sprite.renderOrder = 2;
+    sprite.renderOrder = 3;
     sprite.userData.heroIndex = idx;
     sprite.visible = state.mode === "hero";
     scene.add(sprite);
@@ -1157,6 +1183,7 @@
       eyelet,
       anchorLocal,
       stringMesh,
+      glowSprite,
       sprite,
       kind: "hero",
       legend,
@@ -1563,6 +1590,10 @@
       heroSprites.pop();
       if (removed.eyelet) treeGroup.remove(removed.eyelet);
       if (removed.stringMesh) scene.remove(removed.stringMesh);
+      if (removed.glowSprite) {
+        scene.remove(removed.glowSprite);
+        removed.glowSprite.material?.dispose?.();
+      }
       if (removed.sprite) {
         scene.remove(removed.sprite);
         removed.sprite.material?.dispose?.();
@@ -1649,6 +1680,7 @@
     for (let i = 0; i < heroSlots.length; i++) {
       const hs = heroSlots[i];
       hs.sprite.visible = isHero;
+      if (hs.glowSprite) hs.glowSprite.visible = isHero;
       hs.stringMesh.visible = isHero;
       if (hs.eyelet) hs.eyelet.visible = isHero;
     }
@@ -2579,23 +2611,39 @@
         const hScale = tr.kind === "box" ? sz * 1.04 : sz * 1.26;
         tr.sprite.scale.set(hScale * aspectRatio * sx, hScale * sy, 1);
         const pulse = 0.06 * Math.sin(elapsed * 2.8 + tr.phase);
+        if (tr.glowSprite) {
+          const glowSize = hScale * (1.72 + tr.noteFlash * 0.42 + pulse * 0.7);
+          tr.glowSprite.position.copy(tr.worldBob);
+          tr.glowSprite.scale.set(glowSize * Math.max(0.95, aspectRatio * 1.06) * sx, glowSize * 1.02 * sy, 1);
+          tr.glowSprite.material.rotation = screenTilt + tr.jiggleAngle;
+          if (tr.cracked) {
+            tr.glowSprite.material.color.setHex(0xff6b81);
+            tr.glowSprite.material.opacity = 0.56 + pulse * 0.9 + tr.noteFlash * 0.24;
+          } else if (tr.kind === "box") {
+            tr.glowSprite.material.color.setHex(0xc084fc);
+            tr.glowSprite.material.opacity = 0.50 + pulse * 0.8 + tr.noteFlash * 0.24;
+          } else {
+            tr.glowSprite.material.color.setHex(0x6bf7ff);
+            tr.glowSprite.material.opacity = 0.44 + pulse * 0.7 + tr.noteFlash * 0.28;
+          }
+        }
         if (tr.cracked) {
           tr.sprite.material.color.setRGB(
-            1.48 + tr.noteFlash * 0.3,
-            0.92 + pulse,
-            0.95 + pulse
+            1.24 + tr.noteFlash * 0.22,
+            0.94 + pulse * 0.4,
+            0.96 + pulse * 0.4
           );
         } else if (tr.kind === "box") {
           tr.sprite.material.color.setRGB(
-            1.24 + pulse + tr.noteFlash * 0.25,
-            1.16 + pulse + tr.noteFlash * 0.2,
-            1.34 + pulse + tr.noteFlash * 0.28
+            1.08 + pulse * 0.35 + tr.noteFlash * 0.2,
+            1.04 + pulse * 0.35 + tr.noteFlash * 0.16,
+            1.16 + pulse * 0.35 + tr.noteFlash * 0.22
           );
         } else {
           tr.sprite.material.color.setRGB(
-            1.26 + pulse + tr.noteFlash * 0.28,
-            1.28 + pulse + tr.noteFlash * 0.28,
-            1.34 + pulse + tr.noteFlash * 0.32
+            1.08 + pulse * 0.35 + tr.noteFlash * 0.22,
+            1.10 + pulse * 0.35 + tr.noteFlash * 0.22,
+            1.14 + pulse * 0.35 + tr.noteFlash * 0.24
           );
         }
         continue;
