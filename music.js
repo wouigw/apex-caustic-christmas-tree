@@ -146,6 +146,8 @@
       // Hero mode SFX (Peacekeeper, Kraber, Shield Break, Headkill, Killshot)
       this.heroSfx = {
         shieldBreak: "audio/hero/shield_break.mp3",
+        cheatOn: "audio/hero/cheat_on.mp3",
+        cheatOff: "audio/hero/cheat_off.mp3",
         pk: ["audio/hero/pk_01.mp3", "audio/hero/pk_02.mp3"],
         kraber: ["audio/hero/kraber_01.mp3"],
         headkill: [1, 2, 3, 4].map((i) => `audio/hero/headkill_0${i}.mp3`),
@@ -905,6 +907,14 @@
     stopHeroTimers() {
       for (const id of this._heroTimers) clearTimeout(id);
       this._heroTimers = [];
+    }
+
+    playCheatOn() {
+      this._playHeroAudio(this.heroSfx.cheatOn, 1.0, 0);
+    }
+
+    playCheatOff() {
+      this._playHeroAudio(this.heroSfx.cheatOff, 1.0, 0);
     }
 
     // ---------- ULTIMATE: suspend BGM & play studio-clean audio/gas_jingle_chorus.mp3 ----------

@@ -1444,10 +1444,11 @@
     if (btnHeroUlt) btnHeroUlt.classList.add("casting");
     clearHeroUltTimers();
 
-    // STAGE 1: Pause BGM and spin the tree FIRST (no shooting yet!)
+    // STAGE 1: Pause BGM, play FLiNG activate SFX, and spin the tree FIRST (no shooting yet!)
     music.suspendForUlt();
+    music.playCheatOn?.();
     syncMusicUi();
-    showToast("挂！蓄势旋转中…", 1200);
+    showToast("挂！风灵月影已启动…", 1200);
     state.angularVel = 6.2;
     state.heroFlashKind = "crack";
     state.heroFlash = 0.5;
@@ -1527,14 +1528,19 @@
           tBeats += durBeats;
         });
 
-        const endMs = (tBeats + 2.0) * CHORUS_SPB * 1000;
+        const endMs = (tBeats + 1.8) * CHORUS_SPB * 1000;
         heroUltTimers.push(setTimeout(() => {
-          state.heroUltRunning = false;
-          state.heroUltPhase = "";
-          if (btnHeroUlt) btnHeroUlt.classList.remove("casting");
-          music.resumeAfterUlt();
-          syncMusicUi();
-          showToast("挂！演奏完毕，回归《铃儿响叮当》！", 2000);
+          if (!state.heroUltRunning || state.mode !== "hero") return;
+          music.playCheatOff?.();
+          showToast("风灵月影已关闭…", 900);
+          heroUltTimers.push(setTimeout(() => {
+            state.heroUltRunning = false;
+            state.heroUltPhase = "";
+            if (btnHeroUlt) btnHeroUlt.classList.remove("casting");
+            music.resumeAfterUlt();
+            syncMusicUi();
+            showToast("挂！演奏完毕，回归《铃儿响叮当》！", 2000);
+          }, 760));
         }, endMs));
       });
     }, 900));
