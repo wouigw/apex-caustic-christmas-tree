@@ -824,15 +824,20 @@
     }
 
     // Play Hero mode gun shot + shield break / headshot / killshot combo
-    playHeroShot({ gun, isSecondShot }) {
+    playHeroShot({ gun, isSecondShot, onKnock }) {
       this.ensureContext();
       const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
       if (gun === "kraber") {
-        // Kraber (lethal): gunshot -> shield break -> killshot (击倒音效)
+        // Kraber (lethal): gunshot -> shield break -> killshot (击倒音效) synced with Death Box!
         this._playHeroAudio(pick(this.heroSfx.kraber), 0.78, 0);
         this._playHeroAudio(this.heroSfx.shieldBreak, 0.86, 220);
-        this._playHeroAudio(pick(this.heroSfx.killshot), 1.0, 420);
-        return { crackedOnly: false, knocked: true, gun: "kraber", kind: "killshot" };
+        const id = setTimeout(() => {
+          this._heroTimers = this._heroTimers.filter((x) => x !== id);
+          this._playHeroAudio(pick(this.heroSfx.killshot), 1.0, 0);
+          if (typeof onKnock === "function") onKnock();
+        }, 420);
+        this._heroTimers.push(id);
+        return { crackedOnly: false, knocked: true, gun: "kraber", kind: "killshot", knockDelayMs: 420 };
       }
       // Peacekeeper
       this._playHeroAudio(pick(this.heroSfx.pk), 0.78, 0);
@@ -840,11 +845,16 @@
         // First shot (not dead): headshot sound (headkillshot) + shield break
         this._playHeroAudio(pick(this.heroSfx.headkill), 1.0, 175);
         this._playHeroAudio(this.heroSfx.shieldBreak, 0.82, 310);
-        return { crackedOnly: true, knocked: false, gun: "pk", kind: "headkill" };
+        return { crackedOnly: true, knocked: false, gun: "pk", kind: "headkill", knockDelayMs: 0 };
       }
-      // Second shot (lethal): knock sound (killshot) only
-      this._playHeroAudio(pick(this.heroSfx.killshot), 1.0, 285);
-      return { crackedOnly: false, knocked: true, gun: "pk", kind: "killshot" };
+      // Second shot (lethal): knock sound (killshot) synced with Death Box!
+      const id = setTimeout(() => {
+        this._heroTimers = this._heroTimers.filter((x) => x !== id);
+        this._playHeroAudio(pick(this.heroSfx.killshot), 1.0, 0);
+        if (typeof onKnock === "function") onKnock();
+      }, 285);
+      this._heroTimers.push(id);
+      return { crackedOnly: false, knocked: true, gun: "pk", kind: "killshot", knockDelayMs: 285 };
     }
 
     // Play a single rhythmic Hero-mode Ult note: random Peacekeeper/Kraber shot + crack/killshot

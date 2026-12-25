@@ -1334,41 +1334,59 @@
       showToast("这是一个盒子，点「挂英雄」可取下抵消换新英雄！", 1800);
       return;
     }
+    if (!slot || slot._pendingKnock) return;
     // Roll random gun: 50% Peacekeeper, 50% Kraber
     const gun = Math.random() < 0.5 ? "pk" : "kraber";
-    const result = music.playHeroShot({ gun, isSecondShot: slot.cracked });
+    const willKnock = gun === "kraber" || slot.cracked;
+    const shotGen = (slot._shotGen = (slot._shotGen || 0) + 1);
+    const prevName = slot.legend ? slot.legend.name : "英雄";
+    if (willKnock) slot._pendingKnock = true;
+
     const dir = Math.random() > 0.5 ? 1 : -1;
     slot.vR += gun === "kraber" ? 2.4 : 1.7;
     slot.vT += dir * (gun === "kraber" ? 2.0 : 1.45);
     slot.jiggleVel += dir * (gun === "kraber" ? 15.5 : 11.5);
     slot.squashVel += gun === "kraber" ? 7.2 : 5.4;
     slot.noteFlash = 1.0;
+
+    const result = music.playHeroShot({
+      gun,
+      isSecondShot: slot.cracked,
+      onKnock: () => {
+        if (slot._shotGen !== shotGen || slot.kind !== "hero") return;
+        slot._pendingKnock = false;
+        state.heroFlashKind = "knock";
+        state.heroFlash = 1.15;
+        slot.kind = "box";
+        slot.cracked = false;
+        slot.aspect = DEATHBOX_ASPECT;
+        slot.placeScale = 0.22;
+        slot.noteFlash = 1.0;
+        slot.vR += 1.4;
+        slot.jiggleVel += (Math.random() > 0.5 ? 1 : -1) * 10;
+        slot.squashVel += 5.2;
+        slot.sprite.material.map = deathboxTex;
+        slot.sprite.material.needsUpdate = true;
+        syncHeroStatsUi();
+        if (gun === "kraber") {
+          showToast(`☠ 克莱伯一枪碎甲击倒「${prevName}」！已成盒！`, 2200);
+        } else {
+          showToast(`☠ 和平霰弹枪击倒「${prevName}」！已成盒！`, 2100);
+        }
+      },
+    });
     state.energy = Math.min(1, state.energy + (result.knocked ? 0.85 : 0.55));
 
     if (result.crackedOnly) {
       slot.cracked = true;
       state.heroFlashKind = "crack";
       state.heroFlash = 0.92;
-      showToast(`💥 和平霰弹枪爆头碎甲「${slot.legend.name}」！再补一枪击倒！`, 1900);
+      showToast(`💥 和平霰弹枪爆头碎甲「${prevName}」！再补一枪击倒！`, 1900);
       return;
     }
-
-    // Knocked! Transform Legend into hanging Death Box
-    state.heroFlashKind = "knock";
-    state.heroFlash = 1.15;
-    const prevName = slot.legend ? slot.legend.name : "英雄";
-    slot.kind = "box";
-    slot.cracked = false;
-    slot.aspect = DEATHBOX_ASPECT;
-    slot.placeScale = 0.22;
-    slot.sprite.material.map = deathboxTex;
-    slot.sprite.material.needsUpdate = true;
-    syncHeroStatsUi();
-
     if (gun === "kraber") {
-      showToast(`☠ 克莱伯一枪碎甲击倒「${prevName}」！已成盒！`, 2200);
-    } else {
-      showToast(`☠ 和平霰弹枪击倒「${prevName}」！已成盒！`, 2100);
+      state.heroFlashKind = "crack";
+      state.heroFlash = 0.65;
     }
   }
 
@@ -1537,15 +1555,23 @@
                   state.heroFlashKind = "crack";
                   state.heroFlash = Math.max(state.heroFlash, 0.55);
                 } else {
-                  target.kind = "box";
-                  target.cracked = false;
-                  target.aspect = DEATHBOX_ASPECT;
-                  target.placeScale = 0.25;
-                  target.sprite.material.map = deathboxTex;
-                  target.sprite.material.needsUpdate = true;
-                  state.heroFlashKind = "knock";
-                  state.heroFlash = Math.max(state.heroFlash, 0.72);
-                  syncHeroStatsUi();
+                  const boxGen = (target._shotGen = (target._shotGen || 0) + 1);
+                  target._pendingKnock = true;
+                  const boxDelay = gun === "kraber" ? 230 : 195;
+                  heroUltTimers.push(setTimeout(() => {
+                    if (!state.heroUltRunning || state.mode !== "hero" || target._shotGen !== boxGen || target.kind !== "hero") return;
+                    target._pendingKnock = false;
+                    target.kind = "box";
+                    target.cracked = false;
+                    target.aspect = DEATHBOX_ASPECT;
+                    target.placeScale = 0.25;
+                    target.noteFlash = 1.0;
+                    target.sprite.material.map = deathboxTex;
+                    target.sprite.material.needsUpdate = true;
+                    state.heroFlashKind = "knock";
+                    state.heroFlash = Math.max(state.heroFlash, 0.72);
+                    syncHeroStatsUi();
+                  }, boxDelay));
                 }
               }
             }
@@ -1608,6 +1634,8 @@
       slot.legend = legend;
       slot.aspect = legend.aspect || 0.92;
       slot.cracked = false;
+      slot._pendingKnock = false;
+      slot._shotGen = (slot._shotGen || 0) + 1;
       slot.placeScale = 0.14;
       slot.noteFlash = 1.0;
       slot.sprite.material.map = getHeroTexture(legend);
