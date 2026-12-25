@@ -20,7 +20,7 @@
   </div>
 
   <!-- Interaction hint -->
-  <div class="hint-pill" id="hint-pill">拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · 按 Z 放绝招</div>
+  <div class="hint-pill" id="hint-pill">拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · Q 挂毒气罐 · Z 放绝招</div>
 
   <!-- Toast feedback -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -63,6 +63,14 @@
     <button class="ctrl-btn active" id="btn-autorotate" type="button" title="开启/关闭自动旋转 (快捷键 Space)">
       <span>🔄</span>
       <span>自动</span>
+    </button>
+
+    <!-- Tactical skill: Place more Nox Gas Traps [Q] -->
+    <button class="tactical-btn" id="btn-place-trap" type="button" aria-label="放置毒气罐 (快捷键 Q)" title="往树上再挂一个毒气罐并播放侵蚀语音 (Q)">
+      <span class="tactical-ring" aria-hidden="true"></span>
+      <img id="tactical-icon-img" src="assets/trap_nox_glow.png" alt="毒气罐图标" draggable="false" />
+      <span class="tactical-key" aria-hidden="true">Q</span>
+      <span class="tactical-count" id="trap-count" aria-hidden="true">16</span>
     </button>
 
     <!-- Center: Apex Caustic Ultimate icon [Z] -->

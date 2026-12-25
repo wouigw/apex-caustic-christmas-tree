@@ -109,6 +109,9 @@
   const btnMusic = document.getElementById("btn-music");
   const musicLabel = document.getElementById("music-label");
   const btnAutoRotate = document.getElementById("btn-autorotate");
+  const btnPlaceTrap = document.getElementById("btn-place-trap");
+  const tacticalIconImg = document.getElementById("tactical-icon-img");
+  const trapCountEl = document.getElementById("trap-count");
   const btnUlt = document.getElementById("btn-ult");
   const ultIconImg = document.getElementById("ult-icon-img");
   const btnFlick = document.getElementById("btn-flick");
@@ -123,9 +126,12 @@
   const valGas = document.getElementById("val-gas");
   const densityPills = Array.from(document.querySelectorAll(".density-pill"));
 
-  // Embed base64 Ult icon directly so file:// works identically without missing asset risk
+  // Embed base64 icons directly so file:// works identically without missing asset risk
   if (ultIconImg && window.ULT_ICON_DATA) {
     ultIconImg.src = window.ULT_ICON_DATA;
+  }
+  if (tacticalIconImg && Array.isArray(window.TRAP_IMAGES) && window.TRAP_IMAGES[0] && window.TRAP_IMAGES[0].dataUrl) {
+    tacticalIconImg.src = window.TRAP_IMAGES[0].dataUrl;
   }
 
   // ---------- Toast helper ----------
@@ -955,6 +961,7 @@
   const eyeletGeo = new THREE.TorusGeometry(0.036, 0.012, 7, 10);
   const eyeletMat = new THREE.MeshBasicMaterial({ name: "trap_eyelet", color: 0xf6c95e });
 
+  const MAX_TRAPS = 48;
   const TRAP_LAYOUT = [
     { y: 1.90, count: 6, rMul: 0.98, phase: 0.15, size: 0.88, stringLen: 0.44 },
     { y: 2.76, count: 5, rMul: 0.99, phase: 0.62, size: 0.80, stringLen: 0.41 },
@@ -962,7 +969,60 @@
     { y: 4.34, count: 2, rMul: 1.05, phase: 1.15, size: 0.64, stringLen: 0.34 },
   ];
 
-  let trapIdx = 0;
+  function createHangingTrap(anchorLocal, angleY, baseSize, stringLen, opts = {}) {
+    const idx = traps.length;
+    const eyelet = new THREE.Mesh(eyeletGeo, eyeletMat);
+    eyelet.position.copy(anchorLocal);
+    eyelet.rotation.y = -angleY;
+    treeGroup.add(eyelet);
+
+    const stringMesh = new THREE.Mesh(stringGeo, stringMat);
+    scene.add(stringMesh);
+
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        name: "trap_sprite",
+        map: trapTex,
+        transparent: true,
+        alphaTest: 0.02,
+        depthWrite: false,
+        color: 0xffffff,
+      })
+    );
+    sprite.center.set(TRAP_ANCHOR_X, 1 - TRAP_ANCHOR_Y);
+    sprite.scale.set(baseSize * TRAP_SCALE_H * TRAP_ASPECT, baseSize * TRAP_SCALE_H, 1);
+    sprite.renderOrder = 2;
+    sprite.userData.trapIndex = idx;
+    scene.add(sprite);
+    trapSprites.push(sprite);
+
+    const tr = {
+      index: idx,
+      anchorLocal,
+      stringMesh,
+      sprite,
+      baseSize,
+      stringLen,
+      placeScale: opts.popIn ? 0.08 : 1.0,
+      sR: 0, vR: 0, sT: 0, vT: 0,
+      jiggleAngle: 0, jiggleVel: 0,
+      squash: 0, squashVel: 0,
+      phase: opts.phase ?? Math.random() * Math.PI * 2,
+      flutterFreq: opts.flutterFreq ?? (5.5 + Math.random() * 4.2),
+      gasTimer: opts.gasTimer ?? 0,
+      noteFlash: opts.noteFlash ?? 0,
+      ambientGasCd: opts.ambientGasCd ?? (1.0 + Math.random() * 3.0),
+      worldAnchor: new THREE.Vector3(),
+      worldBob: new THREE.Vector3(),
+      hoverAmount: 0,
+    };
+    tr.worldAnchor.copy(anchorLocal).applyMatrix4(treeGroup.matrixWorld);
+    tr.worldBob.copy(tr.worldAnchor);
+    tr.worldBob.y -= stringLen;
+    traps.push(tr);
+    return tr;
+  }
+
   for (const tier of TRAP_LAYOUT) {
     for (let i = 0; i < tier.count; i++) {
       const a = tier.phase + (i / tier.count) * Math.PI * 2 + (rng() - 0.5) * 0.11;
@@ -972,52 +1032,100 @@
         tier.y + (rng() - 0.5) * 0.12,
         Math.sin(a) * r
       );
-      const eyelet = new THREE.Mesh(eyeletGeo, eyeletMat);
-      eyelet.position.copy(anchorLocal);
-      eyelet.rotation.y = -a;
-      treeGroup.add(eyelet);
-
-      const stringMesh = new THREE.Mesh(stringGeo, stringMat);
-      scene.add(stringMesh);
-
-      const sprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          name: "trap_sprite",
-          map: trapTex,
-          transparent: true,
-          alphaTest: 0.02,
-          depthWrite: false,
-          color: 0xffffff,
-        })
-      );
-      sprite.center.set(TRAP_ANCHOR_X, 1 - TRAP_ANCHOR_Y);
-      sprite.scale.set(tier.size * TRAP_SCALE_H * TRAP_ASPECT, tier.size * TRAP_SCALE_H, 1);
-      sprite.renderOrder = 2;
-      sprite.userData.trapIndex = trapIdx;
-      scene.add(sprite);
-      trapSprites.push(sprite);
-
-      traps.push({
-        index: trapIdx,
+      createHangingTrap(
         anchorLocal,
-        stringMesh,
-        sprite,
-        baseSize: tier.size * (0.94 + rng() * 0.12),
-        stringLen: tier.stringLen + (rng() - 0.5) * 0.06,
-        sR: 0, vR: 0, sT: 0, vT: 0,
-        jiggleAngle: 0, jiggleVel: 0,
-        squash: 0, squashVel: 0,
-        phase: rng() * Math.PI * 2,
-        flutterFreq: 5.5 + rng() * 4.2,
-        gasTimer: 0,
-        noteFlash: 0,
-        ambientGasCd: 1.0 + rng() * 3.0,
-        worldAnchor: new THREE.Vector3(),
-        worldBob: new THREE.Vector3(),
-        hoverAmount: 0,
-      });
-      trapIdx++;
+        a,
+        tier.size * (0.94 + rng() * 0.12),
+        tier.stringLen + (rng() - 0.5) * 0.06,
+        {
+          phase: rng() * Math.PI * 2,
+          flutterFreq: 5.5 + rng() * 4.2,
+          ambientGasCd: 1.0 + rng() * 3.0,
+        }
+      );
     }
+  }
+
+  function syncTrapCountUi() {
+    if (trapCountEl) trapCountEl.textContent = String(traps.length);
+    if (btnPlaceTrap) btnPlaceTrap.classList.toggle("full", traps.length >= MAX_TRAPS);
+  }
+  syncTrapCountUi();
+
+  function pickNewTrapSpot() {
+    // Prefer camera-facing front hemisphere so new trap visibly drops right into view
+    const frontLocalAngle = Math.PI * 0.5 - state.treeAngle;
+    let best = null;
+    let bestScore = -Infinity;
+    const tmpWorld = new THREE.Vector3();
+
+    for (let k = 0; k < 24; k++) {
+      // Lower/mid canopy gets higher sampling weight because it has more perimeter space
+      const u = Math.pow(Math.random(), 0.72);
+      const y = THREE.MathUtils.lerp(1.48, 4.38, u);
+      const r = treeOuterRadius(y) * (0.98 + Math.random() * 0.12) + 0.15;
+      const useFront = k < 16;
+      const a = useFront
+        ? frontLocalAngle + (Math.random() - 0.5) * Math.PI * 0.95
+        : Math.random() * Math.PI * 2;
+      const localPos = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+      tmpWorld.copy(localPos).applyMatrix4(treeGroup.matrixWorld);
+
+      let minDist = Infinity;
+      for (let i = 0; i < traps.length; i++) {
+        const d = traps[i].anchorLocal.distanceTo(localPos);
+        if (d < minDist) minDist = d;
+      }
+      const frontBonus = tmpWorld.z > 0.25 ? 0.35 : tmpWorld.z > -0.2 ? 0.12 : 0;
+      const score = minDist + frontBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        best = { localPos, angleY: a, y };
+      }
+    }
+    return best;
+  }
+
+  function placeExtraTrap() {
+    if (btnPlaceTrap) {
+      btnPlaceTrap.classList.remove("pop");
+      void btnPlaceTrap.offsetWidth;
+      btnPlaceTrap.classList.add("pop");
+    }
+
+    if (traps.length >= MAX_TRAPS) {
+      music.playTacticalVoice();
+      showToast(`树上已经挂满 ${MAX_TRAPS} 个毒气罐啦！`, 1800);
+      return;
+    }
+
+    const spot = pickNewTrapSpot();
+    if (!spot) return;
+
+    const t = THREE.MathUtils.clamp((spot.y - 1.48) / (4.38 - 1.48), 0, 1);
+    const baseSize = THREE.MathUtils.lerp(0.88, 0.62, t) * (0.95 + Math.random() * 0.1);
+    const stringLen = THREE.MathUtils.lerp(0.45, 0.33, t) + (Math.random() - 0.5) * 0.05;
+    const tr = createHangingTrap(spot.localPos, spot.angleY, baseSize, stringLen, {
+      popIn: true,
+      gasTimer: 1.5,
+      noteFlash: 1.0,
+    });
+
+    const dir = Math.random() > 0.5 ? 1 : -1;
+    tr.vR = 1.65 * state.jiggleSens;
+    tr.vT = dir * 1.4 * state.jiggleSens;
+    tr.jiggleVel = dir * 11.5 * state.jiggleSens;
+    tr.squashVel = 5.6 * state.jiggleSens;
+    state.gasFlash = Math.min(1.2, state.gasFlash + 0.32 * density.flashMul);
+    state.energy = Math.min(1, state.energy + 0.42);
+
+    const puffPos = tr.worldBob.clone().add(new THREE.Vector3(0, -tr.baseSize * 0.16, 0));
+    spawnGasPuff(puffPos, 8, 1.24, { spread: 0.42, opacity: 0.84 });
+
+    music.playDeployToggleSfx();
+    music.playTacticalVoice();
+    syncTrapCountUi();
+    showToast(`已挂上第 ${traps.length} 个毒气罐！（${traps.length}/${MAX_TRAPS}）`, 1800);
   }
 
   // ---------- Nox gas cloud particle pool (MAX_GAS = 64, 128px soft cloud texture) ----------
@@ -1259,48 +1367,59 @@
     btnUlt.classList.add("casting");
     clearUltTimers();
 
-    // Pause BGM and play studio-clean stereo audio/gas_jingle_chorus.mp3 (respects Gas volume!)
-    music.startUltChorus();
-    showToast("终极绝招：诺克斯毒气弹已投放！", 2000);
-    state.angularVel = 5.4;
-    state.gasFlash = Math.max(state.gasFlash, 0.9 * density.flashMul);
+    // 1) Immediately stop/suspend BGM and play a random Caustic Ultimate voice line
+    music.suspendForUlt();
+    showToast("终极绝招：侵蚀语音中…", 2600);
+    state.angularVel = Math.max(state.angularVel, 2.4);
+    state.gasFlash = Math.max(state.gasFlash, 0.48 * density.flashMul);
+    state.energy = 0.85;
 
-    // 1) Giant tree-wide Nox gas bomb eruption synced to ult-burst at 220ms
-    ultTimeouts.push(setTimeout(() => {
-      triggerUltEruption();
-    }, 220));
+    music.playUltVoice(() => {
+      if (!state.ultRunning) return;
 
-    // 2) Solo chorus visual puffs & flashes synced 1:1 with CHORUS_NOTES starting at 2000ms
-    ultTimeouts.push(setTimeout(() => {
-      showToast("全树屁罐合唱：《铃儿响叮当》！", 3200);
-    }, CHORUS_SOLO_MS - 120));
+      // 2) After voice line completes, start studio-clean stereo gas chorus music!
+      music.startUltChorus();
+      showToast("终极绝招：诺克斯毒气弹已投放！", 2000);
+      state.angularVel = 5.4;
+      state.gasFlash = Math.max(state.gasFlash, 0.9 * density.flashMul);
 
-    let tBeats = 0;
-    CHORUS_NOTES.forEach(([_, durBeats, vel], idx) => {
-      const isLast = idx === CHORUS_NOTES.length - 1;
-      const delayMs = CHORUS_SOLO_MS + tBeats * CHORUS_SPB * 1000;
+      // Giant tree-wide Nox gas bomb eruption synced to ult-burst at 220ms
       ultTimeouts.push(setTimeout(() => {
-        if (isLast) {
-          showToast("圣诞快乐… 深呼吸！", 2200);
-          state.angularVel = 4.6;
-          traps.forEach((tr) => fireTrapNote(tr, 1.0, true));
-          spawnGroundGasRing(18, 1.85);
-        } else {
-          const tr = pickVisibleTrapForNote(idx);
-          if (tr) fireTrapNote(tr, vel, false);
-        }
-      }, delayMs));
-      tBeats += durBeats;
-    });
+        triggerUltEruption();
+      }, 220));
 
-    // 3) Return seamlessly to Jingle Bells BGM
-    const endMs = CHORUS_SOLO_MS + (tBeats + 2.2) * CHORUS_SPB * 1000;
-    ultTimeouts.push(setTimeout(() => {
-      state.ultRunning = false;
-      btnUlt.classList.remove("casting");
-      music.finishUltChorus();
-      showToast("绝招完毕，回归《铃儿响叮当》！", 2000);
-    }, endMs));
+      // Solo chorus visual puffs & flashes synced 1:1 with CHORUS_NOTES starting at 2000ms
+      ultTimeouts.push(setTimeout(() => {
+        showToast("全树屁罐合唱：《铃儿响叮当》！", 3200);
+      }, CHORUS_SOLO_MS - 120));
+
+      let tBeats = 0;
+      CHORUS_NOTES.forEach(([_, durBeats, vel], idx) => {
+        const isLast = idx === CHORUS_NOTES.length - 1;
+        const delayMs = CHORUS_SOLO_MS + tBeats * CHORUS_SPB * 1000;
+        ultTimeouts.push(setTimeout(() => {
+          if (isLast) {
+            showToast("圣诞快乐… 深呼吸！", 2200);
+            state.angularVel = 4.6;
+            traps.forEach((tr) => fireTrapNote(tr, 1.0, true));
+            spawnGroundGasRing(18, 1.85);
+          } else {
+            const tr = pickVisibleTrapForNote(idx);
+            if (tr) fireTrapNote(tr, vel, false);
+          }
+        }, delayMs));
+        tBeats += durBeats;
+      });
+
+      // 3) Return seamlessly to Jingle Bells BGM
+      const endMs = CHORUS_SOLO_MS + (tBeats + 2.2) * CHORUS_SPB * 1000;
+      ultTimeouts.push(setTimeout(() => {
+        state.ultRunning = false;
+        btnUlt.classList.remove("casting");
+        music.finishUltChorus();
+        showToast("绝招完毕，回归《铃儿响叮当》！", 2000);
+      }, endMs));
+    });
   }
 
   // ---------- Falling Snow (360) ----------
@@ -1547,10 +1666,11 @@
   function syncMusicUi() {
     const playing = music.isActuallyPlaying();
     const pausedByUlt = Boolean(music.bgmSuspendedForUlt);
+    const ultVoice = Boolean(music.ultVoiceActive);
     btnMusic.classList.toggle("playing", playing && !pausedByUlt);
     btnMusic.classList.toggle("ult-paused", pausedByUlt);
     if (pausedByUlt) {
-      musicLabel.textContent = "绝招合唱中";
+      musicLabel.textContent = ultVoice ? "绝招语音中" : "绝招合唱中";
     } else {
       musicLabel.textContent = playing ? "铃儿响叮当" : "点此响叮当";
     }
@@ -1594,6 +1714,7 @@
     music.playSpinArmSfx();
   });
 
+  if (btnPlaceTrap) btnPlaceTrap.addEventListener("click", placeExtraTrap);
   btnUlt.addEventListener("click", triggerUltimate);
   btnGas.addEventListener("click", triggerAllGasWave);
 
@@ -1607,6 +1728,8 @@
       if (tag === "BUTTON" || tag === "INPUT") return;
       e.preventDefault();
       btnAutoRotate.click();
+    } else if (e.key === "q" || e.key === "Q") {
+      placeExtraTrap();
     } else if (e.key === "z" || e.key === "Z") {
       triggerUltimate();
     } else if (e.key === "g" || e.key === "G") {
@@ -1783,9 +1906,14 @@
       tr.sprite.material.rotation = screenTilt + tr.jiggleAngle;
 
       tr.noteFlash = Math.max(0, tr.noteFlash - dt * 2.8);
+      if (tr.placeScale < 0.999) {
+        tr.placeScale = THREE.MathUtils.lerp(tr.placeScale, 1.0, 1 - Math.exp(-dt * 13));
+      } else {
+        tr.placeScale = 1.0;
+      }
       const targetHover = tr === hoveredTrap ? 1 : 0;
       tr.hoverAmount = THREE.MathUtils.lerp(tr.hoverAmount, targetHover, 1 - Math.exp(-dt * 12));
-      const sz = tr.baseSize * (1 + tr.hoverAmount * 0.14 + tr.noteFlash * 0.22);
+      const sz = tr.baseSize * tr.placeScale * (1 + tr.hoverAmount * 0.14 + tr.noteFlash * 0.22);
       const sx = Math.max(0.75, 1 + tr.squash * 0.32);
       const sy = Math.max(0.75, 1 - tr.squash * 0.25);
       tr.sprite.scale.set(sz * TRAP_SCALE_H * TRAP_ASPECT * sx, sz * TRAP_SCALE_H * sy, 1);

@@ -106,6 +106,7 @@
       this.gasVolume = 0.90;
       this.playing = false;
       this.bgmSuspendedForUlt = false;
+      this.ultVoiceActive = false;
       this.timerId = null;
       this.songStartTime = 0;
       this.lastBeatScheduled = -1;
@@ -123,6 +124,24 @@
         a.volume = this.gasVolume;
         this.chorusAudio = a;
       } catch (_) {}
+
+      // Caustic voice lines (12 tactical place-trap + 4 ultimate)
+      this.tacticalVoiceFiles = Array.from(
+        { length: 12 },
+        (_, i) => `audio/voice/tactical_${String(i + 1).padStart(2, "0")}.mp3`
+      );
+      this.ultVoiceFiles = Array.from(
+        { length: 4 },
+        (_, i) => `audio/voice/ult_${String(i + 1).padStart(2, "0")}.mp3`
+      );
+      this._tacticalDeck = [];
+      this._ultDeck = [];
+      this._lastTacticalVoice = "";
+      this._lastUltVoice = "";
+      this.activeTacticalVoice = null;
+      this.activeUltVoice = null;
+      this._ultVoiceTimer = null;
+      this._ultVoiceDone = null;
 
       // Real Apex Caustic SFX buffers (decoded from window.CAUSTIC_SFX base64 MP3)
       this.sfxBuffers = {};
@@ -159,7 +178,147 @@
       if (this.chorusAudio) {
         try { this.chorusAudio.volume = this.gasVolume; } catch (_) {}
       }
+      if (this.activeTacticalVoice) {
+        try { this.activeTacticalVoice.volume = this.gasVolume; } catch (_) {}
+      }
+      if (this.activeUltVoice) {
+        try { this.activeUltVoice.volume = this.gasVolume; } catch (_) {}
+      }
       return this.gasVolume;
+    }
+
+    _pickShuffled(files, deckProp, lastProp) {
+      let deck = this[deckProp];
+      if (!Array.isArray(deck) || deck.length === 0) {
+        deck = files.slice();
+        for (let i = deck.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = deck[i];
+          deck[i] = deck[j];
+          deck[j] = tmp;
+        }
+        // Avoid repeating the exact same line back-to-back across deck reshuffles
+        if (deck.length > 1 && deck[deck.length - 1] === this[lastProp]) {
+          const swapIdx = 0;
+          const tmp = deck[swapIdx];
+          deck[swapIdx] = deck[deck.length - 1];
+          deck[deck.length - 1] = tmp;
+        }
+        this[deckProp] = deck;
+      }
+      const picked = deck.pop();
+      this[lastProp] = picked;
+      return picked;
+    }
+
+    stopTacticalVoice() {
+      if (this.activeTacticalVoice) {
+        try {
+          this.activeTacticalVoice.pause();
+          this.activeTacticalVoice.currentTime = 0;
+        } catch (_) {}
+        this.activeTacticalVoice = null;
+      }
+    }
+
+    playTacticalVoice() {
+      this.ensureContext();
+      // Do not cut off an active Ultimate voice line
+      if (this.ultVoiceActive) return;
+      this.stopTacticalVoice();
+      const src = this._pickShuffled(
+        this.tacticalVoiceFiles,
+        "_tacticalDeck",
+        "_lastTacticalVoice"
+      );
+      try {
+        const audio = new Audio(src);
+        audio.preload = "auto";
+        audio.volume = this.gasVolume;
+        audio.addEventListener("ended", () => {
+          if (this.activeTacticalVoice === audio) this.activeTacticalVoice = null;
+        });
+        audio.addEventListener("error", () => {
+          if (this.activeTacticalVoice === audio) this.activeTacticalVoice = null;
+        });
+        this.activeTacticalVoice = audio;
+        const p = audio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (this.activeTacticalVoice === audio) this.activeTacticalVoice = null;
+          });
+        }
+      } catch (_) {}
+    }
+
+    cancelUltVoice() {
+      if (this._ultVoiceTimer) {
+        clearTimeout(this._ultVoiceTimer);
+        this._ultVoiceTimer = null;
+      }
+      if (this.activeUltVoice) {
+        try {
+          this.activeUltVoice.pause();
+          this.activeUltVoice.currentTime = 0;
+        } catch (_) {}
+        this.activeUltVoice = null;
+      }
+      this._ultVoiceDone = null;
+      if (this.ultVoiceActive) {
+        this.ultVoiceActive = false;
+        this._emit();
+      }
+    }
+
+    playUltVoice(onDone) {
+      this.ensureContext();
+      this.stopTacticalVoice();
+      this.cancelUltVoice();
+
+      this.ultVoiceActive = true;
+      this._emit();
+
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (this._ultVoiceTimer) {
+          clearTimeout(this._ultVoiceTimer);
+          this._ultVoiceTimer = null;
+        }
+        this.activeUltVoice = null;
+        this._ultVoiceDone = null;
+        this.ultVoiceActive = false;
+        this._emit();
+        if (typeof onDone === "function") onDone();
+      };
+      this._ultVoiceDone = done;
+
+      const src = this._pickShuffled(this.ultVoiceFiles, "_ultDeck", "_lastUltVoice");
+      try {
+        const audio = new Audio(src);
+        audio.preload = "auto";
+        audio.volume = this.gasVolume;
+        this.activeUltVoice = audio;
+
+        // Hard fallback if audio metadata never resolves
+        this._ultVoiceTimer = setTimeout(done, 5600);
+
+        audio.addEventListener("loadedmetadata", () => {
+          if (finished || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+          if (this._ultVoiceTimer) clearTimeout(this._ultVoiceTimer);
+          this._ultVoiceTimer = setTimeout(done, Math.ceil(audio.duration * 1000) + 260);
+        });
+        audio.addEventListener("ended", done);
+        audio.addEventListener("error", done);
+
+        const p = audio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => done());
+        }
+      } catch (_) {
+        done();
+      }
     }
 
     getBgmVolume() {
@@ -856,6 +1015,7 @@
         this.onStateChange({
           playing: this.isActuallyPlaying(),
           bgmSuspended: this.bgmSuspendedForUlt,
+          ultVoiceActive: this.ultVoiceActive,
           song: SONG,
         });
       }
