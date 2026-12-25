@@ -1349,7 +1349,7 @@
       slot.cracked = true;
       state.heroFlashKind = "crack";
       state.heroFlash = 0.92;
-      showToast(`💥 和平霰弹枪击中「${slot.legend.name}」：碎甲！再补一枪击倒！`, 1900);
+      showToast(`💥 和平霰弹枪爆头碎甲「${slot.legend.name}」！再补一枪击倒！`, 1900);
       return;
     }
 
@@ -1366,11 +1366,9 @@
     syncHeroStatsUi();
 
     if (gun === "kraber") {
-      showToast(`☠ 克莱伯一枪爆头碎甲击倒「${prevName}」！已成盒！`, 2200);
-    } else if (result.kind === "headkill") {
-      showToast(`☠ 和平霰弹枪爆头击倒「${prevName}」！已成盒！`, 2100);
+      showToast(`☠ 克莱伯一枪碎甲击倒「${prevName}」！已成盒！`, 2200);
     } else {
-      showToast(`☠ 和平霰弹枪补枪击倒「${prevName}」！已成盒！`, 2100);
+      showToast(`☠ 和平霰弹枪击倒「${prevName}」！已成盒！`, 2100);
     }
   }
 

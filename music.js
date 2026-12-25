@@ -828,24 +828,23 @@
       this.ensureContext();
       const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
       if (gun === "kraber") {
-        // Kraber: equal gun volume -> crisp crack -> loud delayed headshot+knock in decay pocket
+        // Kraber (lethal): gunshot -> shield break -> killshot (击倒音效)
         this._playHeroAudio(pick(this.heroSfx.kraber), 0.78, 0);
         this._playHeroAudio(this.heroSfx.shieldBreak, 0.86, 220);
-        this._playHeroAudio(pick(this.heroSfx.headkill), 1.0, 420);
-        return { crackedOnly: false, knocked: true, gun: "kraber", kind: "headkill" };
+        this._playHeroAudio(pick(this.heroSfx.killshot), 1.0, 420);
+        return { crackedOnly: false, knocked: true, gun: "kraber", kind: "killshot" };
       }
       // Peacekeeper
       this._playHeroAudio(pick(this.heroSfx.pk), 0.78, 0);
       if (!isSecondShot) {
-        // First shot with Peacekeeper: shield break pops cleanly right after shotgun blast
-        this._playHeroAudio(this.heroSfx.shieldBreak, 0.90, 195);
-        return { crackedOnly: true, knocked: false, gun: "pk", kind: "crack" };
+        // First shot (not dead): headshot sound (headkillshot) + shield break
+        this._playHeroAudio(pick(this.heroSfx.headkill), 1.0, 175);
+        this._playHeroAudio(this.heroSfx.shieldBreak, 0.82, 310);
+        return { crackedOnly: true, knocked: false, gun: "pk", kind: "headkill" };
       }
-      // Second shot (any gun): loud knock rings out in the open pocket after the blast drops
-      const useHead = Math.random() < 0.55;
-      const pool = useHead ? this.heroSfx.headkill : this.heroSfx.killshot;
-      this._playHeroAudio(pick(pool), 1.0, 285);
-      return { crackedOnly: false, knocked: true, gun: "pk", kind: useHead ? "headkill" : "killshot" };
+      // Second shot (lethal): knock sound (killshot) only
+      this._playHeroAudio(pick(this.heroSfx.killshot), 1.0, 285);
+      return { crackedOnly: false, knocked: true, gun: "pk", kind: "killshot" };
     }
 
     // Play a single rhythmic Hero-mode Ult note: random Peacekeeper/Kraber shot + crack/killshot
@@ -884,19 +883,19 @@
         osc2.stop(now + tail + 0.03);
       }
 
-      // 2) Random real Apex gunshot + staggered louder shield break / knock SFX
+      // 2) Random real Apex gunshot + headkillshot on non-lethal hit / killshot on lethal knock
       if (vol > 0.01) {
         if (chosenGun === "kraber") {
           this._playHeroAudio(pick(this.heroSfx.kraber), isFinale ? 0.62 : 0.50, 0);
           this._playHeroAudio(this.heroSfx.shieldBreak, isFinale ? 0.70 : 0.58, 160);
-          this._playHeroAudio(pick(this.heroSfx.headkill), isFinale ? 1.0 : 0.90, isFinale ? 360 : 230);
+          this._playHeroAudio(pick(this.heroSfx.killshot), isFinale ? 1.0 : 0.90, isFinale ? 360 : 230);
         } else {
           this._playHeroAudio(pick(this.heroSfx.pk), isFinale ? 0.62 : 0.50, 0);
           if (isCrackOnly) {
-            this._playHeroAudio(this.heroSfx.shieldBreak, 0.72, 150);
+            this._playHeroAudio(pick(this.heroSfx.headkill), 0.88, 150);
+            this._playHeroAudio(this.heroSfx.shieldBreak, 0.64, 250);
           } else {
-            const pool = Math.random() < 0.55 ? this.heroSfx.headkill : this.heroSfx.killshot;
-            this._playHeroAudio(pick(pool), isFinale ? 1.0 : 0.90, isFinale ? 260 : 195);
+            this._playHeroAudio(pick(this.heroSfx.killshot), isFinale ? 1.0 : 0.90, isFinale ? 260 : 195);
           }
         }
       }
