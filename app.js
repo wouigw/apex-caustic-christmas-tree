@@ -121,6 +121,7 @@
   const modeHeroBtn = document.getElementById("mode-hero");
   const btnAddHero = document.getElementById("btn-add-hero");
   const btnHeroUlt = document.getElementById("btn-hero-ult");
+  const btnHeroReset = document.getElementById("btn-hero-reset");
   const heroBtnImg = document.getElementById("hero-btn-img");
   const heroCountEl = document.getElementById("hero-count");
   const heroStatsEl = document.getElementById("hero-stats");
@@ -1539,6 +1540,56 @@
     }, 900));
   }
 
+  function resetHeroRound() {
+    if (state.mode !== "hero") return;
+    if (state.heroUltRunning) {
+      clearHeroUltTimers();
+      state.heroUltRunning = false;
+      state.heroUltPhase = "";
+      if (btnHeroUlt) btnHeroUlt.classList.remove("casting");
+      music.resumeAfterUlt();
+      syncMusicUi();
+    }
+    initHeroModeSlots();
+    // Remove extra slots beyond the clean initial 16
+    while (heroSlots.length > 16) {
+      const removed = heroSlots.pop();
+      heroSprites.pop();
+      if (removed.eyelet) treeGroup.remove(removed.eyelet);
+      if (removed.stringMesh) scene.remove(removed.stringMesh);
+      if (removed.sprite) {
+        scene.remove(removed.sprite);
+        removed.sprite.material?.dispose?.();
+      }
+    }
+    // Replace every slot (including all Death Boxes) with fresh shuffled Legends
+    heroDeck = [];
+    for (let i = 0; i < heroSlots.length; i++) {
+      const slot = heroSlots[i];
+      const legend = pickNextLegend();
+      slot.index = i;
+      slot.sprite.userData.heroIndex = i;
+      slot.kind = "hero";
+      slot.legend = legend;
+      slot.aspect = legend.aspect || 0.92;
+      slot.cracked = false;
+      slot.placeScale = 0.14;
+      slot.noteFlash = 1.0;
+      slot.sprite.material.map = getHeroTexture(legend);
+      slot.sprite.material.needsUpdate = true;
+      slot.vR = 1.2 + Math.random() * 0.6;
+      slot.jiggleVel = (i % 2 === 0 ? 1 : -1) * (8 + Math.random() * 4);
+      slot.squashVel = 4.6;
+    }
+    nextPreviewLegend = pickNextLegend();
+    state.angularVel = Math.max(state.angularVel, 2.8);
+    state.heroFlashKind = "crack";
+    state.heroFlash = 0.55;
+    music.playDeployToggleSfx();
+    syncHeroStatsUi();
+    showToast("再开一局！已重新挂满 16 位英雄！", 1900);
+  }
+
   function setMode(mode) {
     if (mode !== "caustic" && mode !== "hero") return;
     if (state.mode === mode) return;
@@ -1576,6 +1627,7 @@
     if (btnGas) btnGas.hidden = isHero;
     if (btnAddHero) btnAddHero.hidden = !isHero;
     if (btnHeroUlt) btnHeroUlt.hidden = !isHero;
+    if (btnHeroReset) btnHeroReset.hidden = !isHero;
     if (heroStatsEl) heroStatsEl.hidden = !isHero;
 
     for (let i = 0; i < traps.length; i++) {
@@ -2302,6 +2354,7 @@
   if (modeHeroBtn) modeHeroBtn.addEventListener("click", () => setMode("hero"));
   if (btnAddHero) btnAddHero.addEventListener("click", addOrReplaceHero);
   if (btnHeroUlt) btnHeroUlt.addEventListener("click", triggerHeroUltimate);
+  if (btnHeroReset) btnHeroReset.addEventListener("click", resetHeroRound);
   if (btnPlaceTrap) btnPlaceTrap.addEventListener("click", placeExtraTrap);
   btnUlt.addEventListener("click", triggerUltimate);
   btnGas.addEventListener("click", triggerAllGasWave);
