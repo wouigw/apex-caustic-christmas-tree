@@ -903,6 +903,10 @@ body {
   gap: 10px;
 }
 
+.settings-row[hidden] {
+  display: none !important;
+}
+
 .settings-label {
   width: 58px;
   flex-shrink: 0;
@@ -940,6 +944,10 @@ body {
 
 .nox-slider.gas-slider {
   --slider-accent: #91ff38;
+}
+
+.nox-slider.gas-slider.hero-accent {
+  --slider-accent: #38bdf8;
 }
 
 .nox-slider::-webkit-slider-thumb {

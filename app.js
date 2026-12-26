@@ -123,6 +123,7 @@
   const btnHeroUlt = document.getElementById("btn-hero-ult");
   const btnHeroReset = document.getElementById("btn-hero-reset");
   const heroBtnImg = document.getElementById("hero-btn-img");
+  const heroUltIconImg = document.getElementById("hero-ult-icon-img");
   const heroCountEl = document.getElementById("hero-count");
   const heroStatsEl = document.getElementById("hero-stats");
   const statAliveEl = document.getElementById("stat-alive");
@@ -133,6 +134,8 @@
   const btnSettingsClose = document.getElementById("btn-settings-close");
   const sliderBgm = document.getElementById("slider-bgm");
   const sliderGas = document.getElementById("slider-gas");
+  const labelGas = document.getElementById("label-gas");
+  const rowDensity = document.getElementById("row-density");
   const valBgm = document.getElementById("val-bgm");
   const valGas = document.getElementById("val-gas");
   const densityPills = Array.from(document.querySelectorAll(".density-pill"));
@@ -140,6 +143,9 @@
   // Embed base64 icons directly so file:// works identically without missing asset risk
   if (ultIconImg && window.ULT_ICON_DATA) {
     ultIconImg.src = window.ULT_ICON_DATA;
+  }
+  if (heroUltIconImg && window.HERO_ULT_ICON_DATA) {
+    heroUltIconImg.src = window.HERO_ULT_ICON_DATA;
   }
   if (tacticalIconImg && Array.isArray(window.TRAP_IMAGES) && window.TRAP_IMAGES[0] && window.TRAP_IMAGES[0].dataUrl) {
     tacticalIconImg.src = window.TRAP_IMAGES[0].dataUrl;
@@ -1086,20 +1092,24 @@
   let heroInitialized = false;
   let nextPreviewLegend = null;
 
-  const deathboxTex = new THREE.TextureLoader().load("assets/deathbox.png?v=led2", (t) => {
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.minFilter = THREE.LinearFilter;
-    t.generateMipmaps = false;
-    t.needsUpdate = true;
-  });
-  deathboxTex.colorSpace = THREE.SRGBColorSpace;
-  deathboxTex.minFilter = THREE.LinearFilter;
-  deathboxTex.generateMipmaps = false;
-
-  function getHeroTexture(legend) {
-    if (!legend) return deathboxTex;
-    if (heroTexCache.has(legend.id)) return heroTexCache.get(legend.id);
-    const t = new THREE.TextureLoader().load(legend.src, (tex) => {
+  function createSpriteTexture(dataUrl, fallbackSrc) {
+    if (dataUrl) {
+      const tex = new THREE.Texture();
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      const img = new Image();
+      img.onload = () => {
+        tex.image = img;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+      };
+      img.src = dataUrl;
+      return tex;
+    }
+    const t = new THREE.TextureLoader().load(fallbackSrc, (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.minFilter = THREE.LinearFilter;
       tex.generateMipmaps = false;
@@ -1108,6 +1118,15 @@
     t.colorSpace = THREE.SRGBColorSpace;
     t.minFilter = THREE.LinearFilter;
     t.generateMipmaps = false;
+    return t;
+  }
+
+  const deathboxTex = createSpriteTexture(window.DEATHBOX_DATA, "assets/deathbox.png?v=led2");
+
+  function getHeroTexture(legend) {
+    if (!legend) return deathboxTex;
+    if (heroTexCache.has(legend.id)) return heroTexCache.get(legend.id);
+    const t = createSpriteTexture(legend.dataUrl, legend.src);
     heroTexCache.set(legend.id, t);
     return t;
   }
@@ -1124,7 +1143,7 @@
       }
     }
     const picked = heroDeck.pop();
-    if (heroBtnImg) heroBtnImg.src = picked.src;
+    if (heroBtnImg) heroBtnImg.src = picked.dataUrl || picked.src;
     return picked;
   }
 
@@ -1723,6 +1742,7 @@
         : "拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · Q 挂毒气罐 · Z 放绝招";
     }
     music.playDeployToggleSfx();
+    syncSettingsUi();
     showToast(isHero ? "已切换为「英雄模式」：点击英雄开枪碎甲/成盒！" : "已切换回「毒气屁男」模式！", 2000);
   }
 
@@ -2270,8 +2290,12 @@
   }
 
   function syncSettingsUi() {
+    const isHero = state.mode === "hero";
     const bgmPct = Math.round(userSettings.bgmVolume * 100);
     const gasPct = Math.round(userSettings.gasVolume * 100);
+    if (labelGas) labelGas.textContent = isHero ? "音效音量" : "毒气音量";
+    if (rowDensity) rowDensity.hidden = isHero;
+    if (btnSettings) btnSettings.title = isHero ? "BGM 与音效音量设置" : "音量与毒气浓度设置";
     if (sliderBgm) {
       sliderBgm.value = String(bgmPct);
       paintSliderTrack(sliderBgm, "#f6c95e");
@@ -2279,7 +2303,8 @@
     if (valBgm) valBgm.textContent = `${bgmPct}%`;
     if (sliderGas) {
       sliderGas.value = String(gasPct);
-      paintSliderTrack(sliderGas, "#91ff38");
+      sliderGas.classList.toggle("hero-accent", isHero);
+      paintSliderTrack(sliderGas, isHero ? "#38bdf8" : "#91ff38");
     }
     if (valGas) valGas.textContent = `${gasPct}%`;
     densityPills.forEach((btn) => {
@@ -2307,7 +2332,9 @@
     btnSettings.addEventListener("click", () => {
       setSettingsOpen(!state.settingsOpen);
       music.playDeployToggleSfx();
-      if (state.settingsOpen) showToast("调整音量与三档毒气浓度", 1500);
+      if (state.settingsOpen) {
+        showToast(state.mode === "hero" ? "调整 BGM 与音效音量" : "调整音量与三档毒气浓度", 1500);
+      }
     });
   }
 
@@ -2337,6 +2364,7 @@
       saveSettings(userSettings);
     });
     sliderGas.addEventListener("change", () => {
+      if (state.mode === "hero") return;
       music.playDensityPreview();
       triggerDensityPreview();
     });
