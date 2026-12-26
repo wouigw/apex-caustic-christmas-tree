@@ -119,6 +119,9 @@
 
   const modeCausticBtn = document.getElementById("mode-caustic");
   const modeHeroBtn = document.getElementById("mode-hero");
+  const brandDot = document.getElementById("brand-dot");
+  const brandTitle = document.getElementById("brand-title");
+  const brandSub = document.getElementById("brand-sub");
   const btnAddHero = document.getElementById("btn-add-hero");
   const btnHeroUlt = document.getElementById("btn-hero-ult");
   const btnHeroReset = document.getElementById("btn-hero-reset");
@@ -1736,6 +1739,11 @@
       gasVignette.classList.remove("hero-crack", "hero-knock");
       gasVignette.style.opacity = "0";
     }
+    if (brandDot) brandDot.classList.toggle("hero-mode", isHero);
+    if (brandTitle) brandTitle.textContent = isHero ? "Apex 英雄圣诞树" : "Apex 屁罐圣诞树";
+    if (brandSub) brandSub.textContent = isHero ? "Apex Legends Hero Tree" : "Nox Gas Holiday Tree";
+    document.title = isHero ? "Apex 英雄圣诞树 — Hero Holiday Edition" : "Apex 屁罐圣诞树 — Nox Holiday Edition";
+
     if (hintPill) {
       hintPill.textContent = isHero
         ? "拖拽旋转 · 点英雄开枪 · 碎甲→击倒变盒子 · Q 挂英雄"
