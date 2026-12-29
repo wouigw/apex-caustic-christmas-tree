@@ -2,6 +2,8 @@
 
 一个基于 **Three.js + Web Audio API** 的离线互动 3D 圣诞树网页，内置 **☢ 毒气屁男模式** 与 **🎯 英雄模式** 两种玩法：搭配《铃儿响叮当》循环 BGM、真实游戏音效与全树绝招演出，顶部一键切换模式，零依赖、完全离线可运行。
 
+> **在线 Demo**：[https://wouigw.github.io/apex-caustic-christmas-tree/](https://wouigw.github.io/apex-caustic-christmas-tree/)（GitHub Pages，由 `main` 分支自动部署）
+
 ## 两种模式
 
 | 模式 | 挂饰 | 核心玩法 |
