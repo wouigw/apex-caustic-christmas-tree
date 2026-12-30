@@ -2571,7 +2571,7 @@
   // mode switcher, in-page settings) and expose native right-panel user properties.
   let wePaused = false;
   let weFpsLimit = 30; // WE guide: default to 30 FPS until applyGeneralProperties arrives
-  let lastDrawTime = 0;
+  let nextDrawTime = 0;
 
   // Control dock customization (Wallpaper Engine properties)
   let weDockAnchor = "topcenter";
@@ -2805,6 +2805,7 @@
         const fps = Number(properties.fps);
         if (Number.isFinite(fps) && fps > 0) {
           weFpsLimit = Math.min(240, Math.max(1, fps));
+          nextDrawTime = 0;
         }
       }
     },
@@ -2812,7 +2813,7 @@
       wePaused = Boolean(isPaused);
       if (!wePaused) {
         lastTime = performance.now();
-        lastDrawTime = 0;
+        nextDrawTime = 0;
       }
       music.setPaused(wePaused);
     },
@@ -2842,10 +2843,14 @@
     requestAnimationFrame(animate);
     if (wePaused) return;
     if (weFpsLimit > 0) {
-      // Wallpaper Engine FPS cap: skip drawing until the user-configured frame interval elapses
-      if (now - lastDrawTime < (1000 / weFpsLimit) * 0.9) return;
+      // Wallpaper Engine FPS cap: pace draws against a running target time so high-refresh displays
+      // (e.g. 144Hz with 60 FPS selected) average the requested rate instead of dropping to a sub-multiple.
+      const interval = 1000 / weFpsLimit;
+      if (nextDrawTime > 0 && now + 0.5 < nextDrawTime) return;
+      nextDrawTime = (nextDrawTime <= 0 || now - nextDrawTime > interval * 2)
+        ? now + interval
+        : nextDrawTime + interval;
     }
-    lastDrawTime = now;
     const dt = Math.min(0.2, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsed += dt;
