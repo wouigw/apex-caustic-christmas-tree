@@ -1982,6 +1982,7 @@
     spawnGroundGasRing(16, 1.55);
     traps.forEach((tr, idx) => {
       setTimeout(() => {
+        if (state.mode !== "caustic") return;
         const dir = idx % 2 === 0 ? 1 : -1;
         tr.vR += (0.95 + Math.random() * 0.9) * state.jiggleSens;
         tr.vT += dir * (1.0 + Math.random() * 0.9) * state.jiggleSens;
@@ -2458,9 +2459,13 @@
     syncMusicUi();
   }
   syncMusicUi();
-  setTimeout(function () {
-    if (!weEnv) startBgmFromProps();
-  }, 600);
+  // Anchor the browser fallback to the load event: page load (big base64 assets) can take longer
+  // than a short timer from script-eval, which would otherwise start BGM before WE properties arrive.
+  window.addEventListener("load", function () {
+    setTimeout(function () {
+      if (!weEnv) startBgmFromProps();
+    }, 1500);
+  });
 
   function unlockMusic() {
     if (weEnv && !bgmStarted) return;

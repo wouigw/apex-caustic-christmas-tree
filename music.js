@@ -701,6 +701,11 @@
     _schedule() {
       const ctx = this.ctx;
       if (!ctx || ctx.state !== "running" || this.bgmSuspendedForUlt) return;
+      // BGM switched off: skip all note scheduling (saves CPU; resumes cleanly when switched back on)
+      if (!this.bgmEnabled) {
+        this.energy *= 0.9;
+        return;
+      }
 
       const secPerBeat = 60 / SONG.bpm;
       const lookahead = 0.16;
@@ -719,7 +724,10 @@
       const totalBeats = SONG.melody.totalBeats;
 
       if (elapsedBeats > totalBeats + 0.5) {
-        this.songStartTime += (totalBeats + 1.0) * secPerBeat;
+        // Skip every loop that elapsed while suspended/hibernated so we land inside the current loop
+        const loopLen = (totalBeats + 1.0) * secPerBeat;
+        const loops = Math.max(1, Math.floor((now - this.songStartTime) / loopLen));
+        this.songStartTime += loops * loopLen;
         this.melodyCursor = 0;
         this.barCursor = 0;
         this.lastBeatScheduled = -1;
