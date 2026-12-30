@@ -195,6 +195,7 @@
         this.bgmVolGain.gain.cancelScheduledValues(now);
         this.bgmVolGain.gain.setTargetAtTime(this.bgmEnabled ? this.bgmVolume : 0, now, 0.015);
       }
+      this._emit();
       return this.bgmEnabled;
     }
 
@@ -267,7 +268,20 @@
         }
         this._emit();
       } else {
+        // Resume any DOM-less audio that was mid-play when the wallpaper got paused
+        const resumeIfPaused = (a) => {
+          if (!a || !a.paused || a.ended) return;
+          if (!(a.currentTime > 0)) return;
+          try {
+            const p = a.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch (_) {}
+        };
+        resumeIfPaused(this.chorusAudio);
+        resumeIfPaused(this.activeTacticalVoice);
+        resumeIfPaused(this.activeUltVoice);
         this.ensurePlaying();
+        this._emit();
       }
     }
 

@@ -2440,6 +2440,8 @@
         : ultVoice
           ? "绝招语音中"
           : "绝招合唱中";
+    } else if (!music.bgmEnabled) {
+      musicLabel.textContent = "BGM 已关闭";
     } else {
       musicLabel.textContent = playing ? "铃儿响叮当" : "点此响叮当";
     }
@@ -2666,8 +2668,8 @@
     const isHero = state.mode === "hero";
     if (weEnv) {
       hintPill.textContent = isHero
-        ? "拖拽旋转 · 点击英雄开枪碎甲成盒 · 点击底部按钮挂英雄 / 放绝招"
-        : "拖拽旋转 · 点击屁罐喷气 · 点击底部图标放绝招 · 模式与音量在右侧属性中设置";
+        ? "拖拽旋转 · 点击英雄开枪碎甲成盒 · 点击按钮组挂英雄 / 放绝招"
+        : "拖拽旋转 · 点击屁罐喷气 · 点击按钮组放绝招 · 模式与音量在右侧属性中设置";
       return;
     }
     hintPill.textContent = isHero
@@ -2689,13 +2691,15 @@
     applyWeQuality();
     setTimeout(function () {
       if (hintPill) hintPill.classList.add("hint-gone");
-    }, 10000);
+    }, 8000);
   }
 
-  function applyWeUserProperties(props) {
+  let wePropsAppliedOnce = false;
+
+  function applyWeUserProperties(props, initial) {
     if (!props || typeof props !== "object") return;
     if (props.mode && WE_MODES[props.mode.value]) {
-      setMode(WE_MODES[props.mode.value], { silent: true });
+      setMode(WE_MODES[props.mode.value], { silent: Boolean(initial) });
     }
     if (props.muted) {
       music.setMuted(Boolean(props.muted.value));
@@ -2764,7 +2768,9 @@
   window.wallpaperPropertyListener = {
     applyUserProperties: function (properties) {
       enterWeEnv();
-      applyWeUserProperties(properties);
+      const initial = !wePropsAppliedOnce;
+      wePropsAppliedOnce = true;
+      applyWeUserProperties(properties, initial);
       startBgmFromProps();
     },
     applyGeneralProperties: function (properties) {

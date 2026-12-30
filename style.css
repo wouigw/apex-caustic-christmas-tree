@@ -1060,6 +1060,20 @@ body.we-env .hint-pill.hint-gone {
   opacity: 0;
 }
 
+/* In WE move the hint to the bottom-left corner so it never collides with any dock anchor */
+body.we-env .hint-pill {
+  top: auto;
+  right: auto;
+  left: 20px;
+  bottom: 20px;
+  max-width: calc(100vw - 40px);
+}
+
+/* Keep toasts clear of a top-center dock */
+body.we-env .toast {
+  top: 108px;
+}
+
 @media (max-width: 640px) {
   .brand-badge {
     top: 12px;
