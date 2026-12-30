@@ -1033,11 +1033,15 @@ body.we-env .settings-panel {
   display: none !important;
 }
 
-/* Lift the dock above the Windows taskbar (bottom edge of the desktop is covered by it) */
+/* Default WE dock placement before properties arrive: top-center with a 24px margin.
+   (JS overrides all four sides inline once properties are applied; bottom anchors add taskbar clearance.) */
 body.we-env .control-dock {
-  bottom: 72px;
-  bottom: max(64px, 6vh);
-  right: 24px;
+  top: 24px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%) scale(var(--dock-scale, 1));
+  transform-origin: 50% 0%;
 }
 
 /* Optional auto-hide dock (Wallpaper Engine property): hidden until the pointer approaches */

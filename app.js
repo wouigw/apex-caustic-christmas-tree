@@ -2567,17 +2567,22 @@
     bottomcenter: true,
   };
 
+  // Bottom-anchored positions are lifted above the Windows taskbar automatically
+  const DOCK_BOTTOM_SAFE = 56;
+
   function applyWeDockLayout() {
     if (!controlDockEl) return;
     const anchor = WE_DOCK_ANCHORS[weDockAnchor] ? weDockAnchor : "topcenter";
     const x = weDockX != null ? weDockX : 24;
     const y = weDockY != null ? weDockY : 24;
+    const bottomY = y + DOCK_BOTTOM_SAFE;
     const s = weDockScale;
     const st = controlDockEl.style;
-    st.left = "";
-    st.right = "";
-    st.top = "";
-    st.bottom = "";
+    // Explicit "auto" (not "") so these inline values also override the stylesheet fallback rules
+    st.left = "auto";
+    st.right = "auto";
+    st.top = "auto";
+    st.bottom = "auto";
     let transform = `scale(${s})`;
     let origin = "50% 50%";
     if (anchor === "topleft") {
@@ -2590,11 +2595,11 @@
       origin = "100% 0%";
     } else if (anchor === "bottomleft") {
       st.left = x + "px";
-      st.bottom = y + "px";
+      st.bottom = bottomY + "px";
       origin = "0% 100%";
     } else if (anchor === "bottomright") {
       st.right = x + "px";
-      st.bottom = y + "px";
+      st.bottom = bottomY + "px";
       origin = "100% 100%";
     } else if (anchor === "topcenter") {
       st.left = "50%";
@@ -2604,7 +2609,7 @@
     } else {
       // bottomcenter
       st.left = "50%";
-      st.bottom = y + "px";
+      st.bottom = bottomY + "px";
       transform = `translateX(-50%) scale(${s})`;
       origin = "50% 100%";
     }
