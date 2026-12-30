@@ -2253,11 +2253,16 @@
     state.pointerDownY = state.lastPointerY = e.clientY;
     state.dragDistance = 0;
     state.dragVelocitySamples = [];
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     markInteracted();
   });
 
   canvas.addEventListener("pointermove", (e) => {
+    // Safety net (WE desktop can miss pointerup): a mouse drag with no button held must not keep rotating
+    if (state.isDragging && e.pointerType === "mouse" && e.buttons === 0) {
+      state.isDragging = false;
+      state.dragVelocitySamples = [];
+    }
     if (state.isDragging) {
       const dx = e.clientX - state.lastPointerX;
       const dy = e.clientY - state.lastPointerY;
@@ -2478,6 +2483,10 @@
   window.addEventListener("keydown", unlockMusic, { capture: true, passive: true });
 
   btnMusic.addEventListener("click", () => {
+    if (!music.bgmEnabled) {
+      showToast("BGM 已在右侧属性中关闭", 1600);
+      return;
+    }
     if (music.bgmSuspendedForUlt) {
       showToast("绝招合唱中，结束后恢复 BGM！", 1500);
       return;

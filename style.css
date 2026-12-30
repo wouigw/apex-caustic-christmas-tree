@@ -1044,15 +1044,19 @@ body.we-env .control-dock {
   transform-origin: 50% 0%;
 }
 
-/* Optional auto-hide dock (Wallpaper Engine property): hidden until the pointer approaches */
+/* Optional auto-hide dock (Wallpaper Engine property): hidden until the pointer approaches.
+   visibility:hidden after the fade lets the browser skip backdrop-filter/shadow compositing entirely. */
 body.dock-autohide .control-dock {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.28s ease;
+  visibility: hidden;
+  transition: opacity 0.28s ease, visibility 0s linear 0.28s;
 }
 body.dock-autohide.dock-visible .control-dock {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
+  transition: opacity 0.28s ease, visibility 0s linear 0s;
 }
 
 /* Hint pill fades away after a few seconds so the desktop stays clean */
