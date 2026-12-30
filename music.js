@@ -1113,7 +1113,7 @@
         dryG.gain.linearRampToValueAtTime(0.24 * vel, now + 0.012);
         dryG.gain.exponentialRampToValueAtTime(0.08 * vel, now + envDur * 0.55);
         dryG.gain.exponentialRampToValueAtTime(0.0001, now + envDur + 0.08);
-        src.connect(dryG).connect(this.comp);
+        src.connect(dryG).connect(this.sfxVolGain || this.comp);
 
         // Resonant formant bandpass #1 (exact melody pitch!)
         const bp1 = ctx.createBiquadFilter();
@@ -1125,7 +1125,7 @@
         g1.gain.linearRampToValueAtTime(1.65 * vel, now + 0.014);
         g1.gain.exponentialRampToValueAtTime(0.65 * vel, now + envDur * 0.65);
         g1.gain.exponentialRampToValueAtTime(0.0001, now + envDur + 0.09);
-        src.connect(bp1).connect(g1).connect(this.comp);
+        src.connect(bp1).connect(g1).connect(this.sfxVolGain || this.comp);
 
         // Resonant formant bandpass #2 (octave harmonic shimmer for speaker clarity)
         const bp2 = ctx.createBiquadFilter();
@@ -1136,7 +1136,7 @@
         g2.gain.setValueAtTime(0.0001, now);
         g2.gain.linearRampToValueAtTime(0.82 * vel, now + 0.012);
         g2.gain.exponentialRampToValueAtTime(0.0001, now + envDur * 0.85);
-        src.connect(bp2).connect(g2).connect(this.comp);
+        src.connect(bp2).connect(g2).connect(this.sfxVolGain || this.comp);
 
         // Skip tiny leading silence in the raw WAV clip for razor-sharp rhythmic attack
         const offset = Math.min(0.18, buf.duration * 0.08);
@@ -1171,7 +1171,7 @@
       osc.connect(toneFilter);
       osc2.connect(gOsc2).connect(toneFilter);
       toneFilter.connect(toneEnv);
-      toneEnv.connect(this.comp);
+      toneEnv.connect(this.sfxVolGain || this.comp);
 
       // Tiny wet hall tail so the whole tree sounds alive
       const wetSend = ctx.createGain();
