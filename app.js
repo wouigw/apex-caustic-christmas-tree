@@ -203,14 +203,27 @@
     settingsOpen: false,
   };
 
+  // Wallpaper Engine runtime flags (declared early: renderer quality depends on them)
+  let weEnv = false;
+  let weQuality = "medium";
+
+  function targetPixelRatio() {
+    const dpr = window.devicePixelRatio || 1;
+    if (!weEnv) return Math.min(dpr, 2);
+    const cap = weQuality === "high" ? 2 : weQuality === "low" ? 1 : 1.5;
+    return Math.min(dpr, cap);
+  }
+
   // ---------- Renderer / Scene / Camera ----------
+  // MSAA is mostly redundant at high DPR (e.g. Wallpaper Engine on a scaled 4K display) and costs a lot of GPU
+  const highDpiDisplay = (window.devicePixelRatio || 1) > 1.4;
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !highDpiDisplay,
     alpha: false,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(targetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1675,9 +1688,10 @@
     showToast("再开一局！已重新挂满 16 位英雄！", 1900);
   }
 
-  function setMode(mode) {
+  function setMode(mode, opts) {
     if (mode !== "caustic" && mode !== "hero") return;
     if (state.mode === mode) return;
+    const silent = Boolean(opts && opts.silent);
     state.mode = mode;
 
     // Cancel any active Caustic or Hero Ult cleanly when switching away
@@ -1744,14 +1758,12 @@
     if (brandSub) brandSub.textContent = isHero ? "Apex Legends Hero Tree" : "Nox Gas Holiday Tree";
     document.title = isHero ? "Apex 英雄圣诞树 — Hero Holiday Edition" : "Apex 屁罐圣诞树 — Nox Holiday Edition";
 
-    if (hintPill) {
-      hintPill.textContent = isHero
-        ? "拖拽旋转 · 点英雄开枪 · 碎甲→击倒变盒子 · Q 挂英雄"
-        : "拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · Q 挂毒气罐 · Z 放绝招";
-    }
-    music.playDeployToggleSfx();
+    refreshHintText();
     syncSettingsUi();
-    showToast(isHero ? "已切换为「英雄模式」：点击英雄开枪碎甲/成盒！" : "已切换回「毒气屁男」模式！", 2000);
+    if (!silent) {
+      music.playDeployToggleSfx();
+      showToast(isHero ? "已切换为「英雄模式」：点击英雄开枪碎甲/成盒！" : "已切换回「毒气屁男」模式！", 2000);
+    }
   }
 
   function pickNewTrapSpot() {
@@ -1885,7 +1897,9 @@
     const baseOpacity = (opts.opacity ?? 0.82) * density.opacityMul;
     const lift = opts.lift ?? 0.72;
     const lifeMul = opts.lifeMul ?? 1.0;
-    const actualCount = count <= 1 ? count : Math.max(1, Math.round(count * density.countMul));
+    const actualCount = count <= 1
+      ? count
+      : Math.max(1, Math.round(count * density.countMul * ((weEnv && weQuality === "low") ? 0.55 : 1)));
     const scaleMul = density.scaleMul;
     for (let i = 0; i < actualCount; i++) {
       const p = gasParticles[gasCursor % MAX_GAS];
@@ -2147,6 +2161,25 @@
     color: 0xf0f8ff,
   })));
 
+  // Low-quality preset halves the active snowflakes (parked flakes sit far below the scene)
+  let snowActiveCount = MAX_SNOW;
+  function applySnowQuality() {
+    const active = (weEnv && weQuality === "low") ? Math.floor(MAX_SNOW * 0.5) : MAX_SNOW;
+    if (active === snowActiveCount) return;
+    const arr = snowGeo.attributes.position.array;
+    if (active < snowActiveCount) {
+      for (let i = active; i < snowActiveCount; i++) arr[i * 3 + 1] = -50;
+    } else {
+      for (let i = snowActiveCount; i < active; i++) {
+        arr[i * 3 + 0] = (Math.random() - 0.5) * 18;
+        arr[i * 3 + 1] = Math.random() * 10.5;
+        arr[i * 3 + 2] = (Math.random() - 0.5) * 16;
+      }
+    }
+    snowActiveCount = active;
+    snowGeo.attributes.position.needsUpdate = true;
+  }
+
   // ---------- Bokeh sparkles batched into 1 Points draw call (28) ----------
   const BOKEH_COUNT = 28;
   const bokehPos = new Float32Array(BOKEH_COUNT * 3);
@@ -2283,7 +2316,7 @@
     "wheel",
     (e) => {
       e.preventDefault();
-      state.camZoom = THREE.MathUtils.clamp(state.camZoom + e.deltaY * 0.001, 0.55, 1.45);
+      state.camZoom = THREE.MathUtils.clamp(state.camZoom + e.deltaY * 0.001, 0.5, 1.5);
       updateCamera();
       markInteracted();
     },
@@ -2413,11 +2446,22 @@
   }
   music.onStateChange = syncMusicUi;
 
-  // Immediately start Jingle Bells on load; unlock on first user gesture if autoplay is blocked.
-  music.ensurePlaying();
+  // Start Jingle Bells: plain browsers start shortly after load; inside Wallpaper Engine we wait
+  // for the first applyUserProperties so muted / bgm switch / volumes apply before any sound plays.
+  let bgmStarted = false;
+  function startBgmFromProps() {
+    if (bgmStarted) return;
+    bgmStarted = true;
+    music.ensurePlaying();
+    syncMusicUi();
+  }
   syncMusicUi();
+  setTimeout(function () {
+    if (!weEnv) startBgmFromProps();
+  }, 600);
 
   function unlockMusic() {
+    if (weEnv && !bgmStarted) return;
     if (!music.isActuallyPlaying()) {
       music.ensurePlaying();
     }
@@ -2490,9 +2534,258 @@
     const w = window.innerWidth;
     const h = window.innerHeight;
     renderer.setSize(w, h);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(targetPixelRatio());
     updateCamera();
   });
+
+  // ---------- Wallpaper Engine (Steam) desktop integration ----------
+  // Inside Wallpaper Engine's Chromium shell we hide browser-only chrome (title badge,
+  // mode switcher, in-page settings) and expose native right-panel user properties.
+  let wePaused = false;
+  let weFpsLimit = 30; // WE guide: default to 30 FPS until applyGeneralProperties arrives
+  let lastDrawTime = 0;
+
+  // Control dock customization (Wallpaper Engine properties)
+  let weDockAnchor = "topcenter";
+  let weDockAutoHide = false;
+  let weDockX = null;
+  let weDockY = null;
+  let weDockScale = 1;
+  let dockHideTimer = null;
+  let dockFirstRevealDone = false;
+  const controlDockEl = document.getElementById("control-dock");
+
+  const WE_MODES = { caustic: "caustic", hero: "hero" };
+  const WE_DENSITIES = { light: "light", normal: "normal", heavy: "heavy" };
+  const WE_QUALITIES = { high: true, medium: true, low: true };
+  const WE_DOCK_ANCHORS = {
+    topleft: true,
+    topright: true,
+    bottomleft: true,
+    bottomright: true,
+    topcenter: true,
+    bottomcenter: true,
+  };
+
+  function applyWeDockLayout() {
+    if (!controlDockEl) return;
+    const anchor = WE_DOCK_ANCHORS[weDockAnchor] ? weDockAnchor : "topcenter";
+    const x = weDockX != null ? weDockX : 24;
+    const y = weDockY != null ? weDockY : 24;
+    const s = weDockScale;
+    const st = controlDockEl.style;
+    st.left = "";
+    st.right = "";
+    st.top = "";
+    st.bottom = "";
+    let transform = `scale(${s})`;
+    let origin = "50% 50%";
+    if (anchor === "topleft") {
+      st.left = x + "px";
+      st.top = y + "px";
+      origin = "0% 0%";
+    } else if (anchor === "topright") {
+      st.right = x + "px";
+      st.top = y + "px";
+      origin = "100% 0%";
+    } else if (anchor === "bottomleft") {
+      st.left = x + "px";
+      st.bottom = y + "px";
+      origin = "0% 100%";
+    } else if (anchor === "bottomright") {
+      st.right = x + "px";
+      st.bottom = y + "px";
+      origin = "100% 100%";
+    } else if (anchor === "topcenter") {
+      st.left = "50%";
+      st.top = y + "px";
+      transform = `translateX(-50%) scale(${s})`;
+      origin = "50% 0%";
+    } else {
+      // bottomcenter
+      st.left = "50%";
+      st.bottom = y + "px";
+      transform = `translateX(-50%) scale(${s})`;
+      origin = "50% 100%";
+    }
+    st.transform = transform;
+    st.transformOrigin = origin;
+    st.setProperty("--dock-scale", String(s));
+    document.body.classList.toggle("dock-autohide", Boolean(weDockAutoHide));
+    if (!weDockAutoHide) {
+      if (dockHideTimer) {
+        clearTimeout(dockHideTimer);
+        dockHideTimer = null;
+      }
+      document.body.classList.remove("dock-visible");
+    }
+  }
+
+  function revealDockTemporarily(ms) {
+    if (!weDockAutoHide) return;
+    document.body.classList.add("dock-visible");
+    if (dockHideTimer) clearTimeout(dockHideTimer);
+    dockHideTimer = setTimeout(function () {
+      dockHideTimer = null;
+      document.body.classList.remove("dock-visible");
+    }, ms);
+  }
+
+  function handleDockHover(e) {
+    if (!weDockAutoHide || !controlDockEl) return;
+    const r = controlDockEl.getBoundingClientRect();
+    const pad = 64;
+    const near =
+      e.clientX >= r.left - pad &&
+      e.clientX <= r.right + pad &&
+      e.clientY >= r.top - pad &&
+      e.clientY <= r.bottom + pad;
+    if (near) {
+      if (dockHideTimer) {
+        clearTimeout(dockHideTimer);
+        dockHideTimer = null;
+      }
+      document.body.classList.add("dock-visible");
+    } else if (document.body.classList.contains("dock-visible") && !dockHideTimer) {
+      dockHideTimer = setTimeout(function () {
+        dockHideTimer = null;
+        document.body.classList.remove("dock-visible");
+      }, 400);
+    }
+  }
+  window.addEventListener("mousemove", handleDockHover, { passive: true });
+  window.addEventListener("mousedown", handleDockHover, { passive: true });
+
+  function refreshHintText() {
+    if (!hintPill) return;
+    const isHero = state.mode === "hero";
+    if (weEnv) {
+      hintPill.textContent = isHero
+        ? "拖拽旋转 · 点击英雄开枪碎甲成盒 · 点击底部按钮挂英雄 / 放绝招"
+        : "拖拽旋转 · 点击屁罐喷气 · 点击底部图标放绝招 · 模式与音量在右侧属性中设置";
+      return;
+    }
+    hintPill.textContent = isHero
+      ? "拖拽旋转 · 点英雄开枪 · 碎甲→击倒变盒子 · Q 挂英雄"
+      : "拖拽旋转 · 滚轮缩放 · 点击屁罐喷气 · Q 挂毒气罐 · Z 放绝招";
+  }
+
+  function applyWeQuality() {
+    renderer.setPixelRatio(targetPixelRatio());
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    applySnowQuality();
+  }
+
+  function enterWeEnv() {
+    if (weEnv) return;
+    weEnv = true;
+    document.body.classList.add("we-env");
+    refreshHintText();
+    applyWeQuality();
+    setTimeout(function () {
+      if (hintPill) hintPill.classList.add("hint-gone");
+    }, 10000);
+  }
+
+  function applyWeUserProperties(props) {
+    if (!props || typeof props !== "object") return;
+    if (props.mode && WE_MODES[props.mode.value]) {
+      setMode(WE_MODES[props.mode.value], { silent: true });
+    }
+    if (props.muted) {
+      music.setMuted(Boolean(props.muted.value));
+    }
+    if (props.bgm) {
+      music.setBgmEnabled(Boolean(props.bgm.value));
+    }
+    if (props.musicvolume) {
+      const v = clamp01(Number(props.musicvolume.value) / 100, userSettings.bgmVolume);
+      userSettings.bgmVolume = Math.round(v * 100) / 100;
+      music.setBgmVolume(userSettings.bgmVolume);
+      syncSettingsUi();
+    }
+    if (props.sfxvolume) {
+      const v = clamp01(Number(props.sfxvolume.value) / 100, userSettings.gasVolume);
+      userSettings.gasVolume = Math.round(v * 100) / 100;
+      music.setGasVolume(userSettings.gasVolume);
+      syncSettingsUi();
+    }
+    if (props.gasdensity && WE_DENSITIES[props.gasdensity.value]) {
+      setGasDensity(WE_DENSITIES[props.gasdensity.value]);
+      syncSettingsUi();
+    }
+    if (props.quality && WE_QUALITIES[props.quality.value]) {
+      weQuality = props.quality.value;
+      applyWeQuality();
+    }
+    if (props.zoom) {
+      const z = Number(props.zoom.value) / 100;
+      if (Number.isFinite(z) && z > 0) {
+        state.camZoom = Math.max(0.5, Math.min(1.5, z));
+        updateCamera();
+      }
+    }
+    if (props.dockanchor && WE_DOCK_ANCHORS[props.dockanchor.value]) {
+      weDockAnchor = props.dockanchor.value;
+      applyWeDockLayout();
+    }
+    if (props.dockautohide) {
+      const nextAutoHide = Boolean(props.dockautohide.value);
+      const changed = nextAutoHide !== weDockAutoHide;
+      weDockAutoHide = nextAutoHide;
+      applyWeDockLayout();
+      if (weDockAutoHide && (changed || !dockFirstRevealDone)) {
+        dockFirstRevealDone = true;
+        revealDockTemporarily(3000);
+      }
+    }
+    if (props.dockx) {
+      const v = Number(props.dockx.value);
+      if (Number.isFinite(v)) weDockX = Math.max(0, Math.min(4000, v));
+      applyWeDockLayout();
+    }
+    if (props.docky) {
+      const v = Number(props.docky.value);
+      if (Number.isFinite(v)) weDockY = Math.max(0, Math.min(4000, v));
+      applyWeDockLayout();
+    }
+    if (props.docksize) {
+      const v = Number(props.docksize.value);
+      if (Number.isFinite(v) && v > 0) weDockScale = Math.max(0.5, Math.min(2.0, v / 100));
+      applyWeDockLayout();
+    }
+  }
+
+  window.wallpaperPropertyListener = {
+    applyUserProperties: function (properties) {
+      enterWeEnv();
+      applyWeUserProperties(properties);
+      startBgmFromProps();
+    },
+    applyGeneralProperties: function (properties) {
+      enterWeEnv();
+      if (properties && properties.fps != null) {
+        const fps = Number(properties.fps);
+        if (Number.isFinite(fps) && fps > 0) {
+          weFpsLimit = Math.min(240, Math.max(1, fps));
+        }
+      }
+    },
+    setPaused: function (isPaused) {
+      wePaused = Boolean(isPaused);
+      if (!wePaused) {
+        lastTime = performance.now();
+        lastDrawTime = 0;
+      }
+      music.setPaused(wePaused);
+    },
+  };
+
+  // Plain browsers never receive Wallpaper Engine callbacks: release the 30 FPS safety
+  // default after a short grace period so the web demo keeps running at native refresh.
+  setTimeout(function () {
+    if (!weEnv) weFpsLimit = 0;
+  }, 1500);
 
   // ---------- Reusable vectors ----------
   const tmpRad = new THREE.Vector3();
@@ -2510,7 +2803,13 @@
 
   function animate(now) {
     requestAnimationFrame(animate);
-    const dt = Math.min(0.033, Math.max(0.001, (now - lastTime) / 1000));
+    if (wePaused) return;
+    if (weFpsLimit > 0) {
+      // Wallpaper Engine FPS cap: skip drawing until the user-configured frame interval elapses
+      if (now - lastDrawTime < (1000 / weFpsLimit) * 0.9) return;
+    }
+    lastDrawTime = now;
+    const dt = Math.min(0.2, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsed += dt;
 
@@ -2584,7 +2883,9 @@
     const gravity = 11.2;
     const damping = 3.2;
     const aspect = camera.aspect;
-    const subDt = dt / 2;
+    // Adaptive sub-stepping keeps spring physics stable at low WE FPS settings (10-24 FPS)
+    const subSteps = Math.max(2, Math.ceil(dt / 0.017));
+    const subDt = dt / subSteps;
 
     const activeList = state.mode === "hero" ? heroSlots : traps;
     for (let i = 0; i < activeList.length; i++) {
@@ -2610,7 +2911,7 @@
         Math.cos(elapsed * (tr.flutterFreq * 0.87) + tr.phase * 1.3) * (0.34 + spinExcite * 1.15) * jSens +
         Math.cos(elapsed * 19.2 + tr.phase * 2.1) * spinExcite * 0.42 * jSens;
 
-      for (let st = 0; st < 2; st++) {
+      for (let st = 0; st < subSteps; st++) {
         const kRest = gravity / L;
         tr.vR += (-kRest * tr.sR - damping * tr.vR + centrifugal + flutterR) * subDt;
         tr.vT += (-kRest * tr.sT - damping * tr.vT + inertialTan + flutterT) * subDt;
@@ -2729,7 +3030,7 @@
 
       if (tr.gasTimer > 0) {
         tr.gasTimer -= dt;
-        if (Math.random() < dt * density.activeSpawnRate) {
+        if (Math.random() < dt * density.activeSpawnRate * ((weEnv && weQuality === "low") ? 0.55 : 1)) {
           spawnGasPuff(tmpProjA, 1, 1.18, { spread: 0.38, opacity: 0.76 });
         }
       } else {
@@ -2762,7 +3063,7 @@
 
     // Falling snow
     const spArr = snowGeo.attributes.position.array;
-    for (let i = 0; i < MAX_SNOW; i++) {
+    for (let i = 0; i < snowActiveCount; i++) {
       const idx3 = i * 3;
       spArr[idx3 + 1] -= snowSpeeds[i] * dt;
       spArr[idx3 + 0] += Math.sin(elapsed * 0.7 + snowPhases[i]) * 0.22 * dt;

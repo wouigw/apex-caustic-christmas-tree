@@ -104,6 +104,9 @@
 
       this.bgmVolume = 0.72;
       this.gasVolume = 0.90;
+      this.muted = false;
+      this.paused = false;
+      this.bgmEnabled = true;
       this.playing = false;
       this.bgmSuspendedForUlt = false;
       this.ultVoiceActive = false;
@@ -121,7 +124,7 @@
         const a = new Audio("audio/gas_jingle_chorus.mp3");
         a.preload = "auto";
         a.loop = false;
-        a.volume = this.gasVolume;
+        a.volume = this._effectiveGasVolume();
         this.chorusAudio = a;
       } catch (_) {}
 
@@ -170,14 +173,29 @@
       return Math.max(0, Math.min(1, n));
     }
 
+    _effectiveGasVolume() {
+      return this.muted ? 0 : this.gasVolume;
+    }
+
     setBgmVolume(v) {
       this.bgmVolume = this._clamp01(v, this.bgmVolume);
       if (this.ctx && this.bgmVolGain) {
         const now = this.ctx.currentTime;
         this.bgmVolGain.gain.cancelScheduledValues(now);
-        this.bgmVolGain.gain.setTargetAtTime(this.bgmVolume, now, 0.015);
+        this.bgmVolGain.gain.setTargetAtTime(this.bgmEnabled ? this.bgmVolume : 0, now, 0.015);
       }
       return this.bgmVolume;
+    }
+
+    // Independent BGM switch: stops the looping Jingle Bells without muting SFX / ult chorus
+    setBgmEnabled(enabled) {
+      this.bgmEnabled = Boolean(enabled);
+      if (this.ctx && this.bgmVolGain) {
+        const now = this.ctx.currentTime;
+        this.bgmVolGain.gain.cancelScheduledValues(now);
+        this.bgmVolGain.gain.setTargetAtTime(this.bgmEnabled ? this.bgmVolume : 0, now, 0.015);
+      }
+      return this.bgmEnabled;
     }
 
     setGasVolume(v) {
@@ -188,15 +206,69 @@
         this.sfxVolGain.gain.setTargetAtTime(this.gasVolume, now, 0.015);
       }
       if (this.chorusAudio) {
-        try { this.chorusAudio.volume = this.gasVolume; } catch (_) {}
+        try { this.chorusAudio.volume = this._effectiveGasVolume(); } catch (_) {}
       }
       if (this.activeTacticalVoice) {
-        try { this.activeTacticalVoice.volume = this.gasVolume; } catch (_) {}
+        try { this.activeTacticalVoice.volume = this._effectiveGasVolume(); } catch (_) {}
       }
       if (this.activeUltVoice) {
-        try { this.activeUltVoice.volume = this.gasVolume; } catch (_) {}
+        try { this.activeUltVoice.volume = this._effectiveGasVolume(); } catch (_) {}
       }
       return this.gasVolume;
+    }
+
+    // Wallpaper Engine mute switch: silences the whole Web Audio graph (masterGain)
+    // plus every DOM-less HTMLAudioElement used for voices / gunshots / ult chorus.
+    setMuted(muted) {
+      this.muted = Boolean(muted);
+      if (this.ctx && this.masterGain) {
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1.0, now, 0.015);
+      }
+      if (this.chorusAudio) {
+        try { this.chorusAudio.volume = this._effectiveGasVolume(); } catch (_) {}
+      }
+      if (this.activeTacticalVoice) {
+        try { this.activeTacticalVoice.volume = this._effectiveGasVolume(); } catch (_) {}
+      }
+      if (this.activeUltVoice) {
+        try { this.activeUltVoice.volume = this._effectiveGasVolume(); } catch (_) {}
+      }
+      this._emit();
+      return this.muted;
+    }
+
+    // Wallpaper Engine setPaused(): the engine only auto-pauses DOM media and AudioContext,
+    // so DOM-less Audio elements and the synth loop need explicit handling.
+    setPaused(isPaused) {
+      this.paused = Boolean(isPaused);
+      if (this.paused) {
+        // Stop the BGM scheduler and pending hero SFX timers so a paused wallpaper does no work
+        if (this.timerId) {
+          clearInterval(this.timerId);
+          this.timerId = null;
+        }
+        this.stopHeroTimers();
+        if (this.chorusAudio) {
+          try { this.chorusAudio.pause(); } catch (_) {}
+        }
+        if (this.activeTacticalVoice) {
+          try { this.activeTacticalVoice.pause(); } catch (_) {}
+        }
+        if (this.activeUltVoice) {
+          try { this.activeUltVoice.pause(); } catch (_) {}
+        }
+        if (this.ctx && this.ctx.state === "running") {
+          try {
+            const p = this.ctx.suspend();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch (_) {}
+        }
+        this._emit();
+      } else {
+        this.ensurePlaying();
+      }
     }
 
     _pickShuffled(files, deckProp, lastProp) {
@@ -246,7 +318,7 @@
       try {
         const audio = new Audio(src);
         audio.preload = "auto";
-        audio.volume = this.gasVolume;
+        audio.volume = this._effectiveGasVolume();
         audio.addEventListener("ended", () => {
           if (this.activeTacticalVoice === audio) this.activeTacticalVoice = null;
         });
@@ -310,7 +382,7 @@
       try {
         const audio = new Audio(src);
         audio.preload = "auto";
-        audio.volume = this.gasVolume;
+        audio.volume = this._effectiveGasVolume();
         this.activeUltVoice = audio;
 
         // Hard fallback if audio metadata never resolves
@@ -414,7 +486,7 @@
         if (!AC) return null;
         this.ctx = new AC();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = 1.0;
+        this.masterGain.gain.value = this.muted ? 0.0 : 1.0;
 
         this.comp = this.ctx.createDynamicsCompressor();
         this.comp.threshold.value = -14;
@@ -436,7 +508,7 @@
         this.bgmBus.gain.value = 1.0;
 
         this.bgmVolGain = this.ctx.createGain();
-        this.bgmVolGain.gain.value = this.bgmVolume;
+        this.bgmVolGain.gain.value = this.bgmEnabled ? this.bgmVolume : 0;
 
         // Dedicated SFX/Gas volume gain -> comp
         this.sfxVolGain = this.ctx.createGain();
@@ -807,7 +879,7 @@
         try {
           const a = new Audio(src);
           a.preload = "auto";
-          a.volume = Math.max(0, Math.min(1, this.gasVolume * gainMul));
+          a.volume = Math.max(0, Math.min(1, this._effectiveGasVolume() * gainMul));
           const p = a.play();
           if (p && typeof p.catch === "function") p.catch(() => {});
         } catch (_) {}
@@ -863,7 +935,7 @@
       const ctx = this.ensureContext();
       const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
       const chosenGun = gun || (Math.random() < 0.5 ? "pk" : "kraber");
-      const vol = this.gasVolume;
+      const vol = this._effectiveGasVolume();
 
       // 1) Crisp tuned bell/ping note (uses sfxVolGain so Gas volume slider controls it!)
       const freq = noteToFreq(noteName);
@@ -931,7 +1003,7 @@
       this.suspendForUlt();
       if (this.chorusAudio) {
         try {
-          this.chorusAudio.volume = this.gasVolume;
+          this.chorusAudio.volume = this._effectiveGasVolume();
           this.chorusAudio.currentTime = 0;
           const p = this.chorusAudio.play();
           if (p && typeof p.catch === "function") p.catch(() => {});
