@@ -1326,6 +1326,7 @@
       target.cracked = false;
       target.placeScale = 0.12;
       target.noteFlash = 1.0;
+      target._pendingKnock = false;
       target.sprite.material.map = getHeroTexture(legend);
       target.sprite.material.needsUpdate = true;
       target.vR = 1.55;
@@ -1388,7 +1389,11 @@
       gun,
       isSecondShot: slot.cracked,
       onKnock: () => {
-        if (slot._shotGen !== shotGen || slot.kind !== "hero") return;
+        if (slot._shotGen !== shotGen) return; // a newer shot owns the pending state
+        if (slot.kind !== "hero") {
+          slot._pendingKnock = false;
+          return;
+        }
         slot._pendingKnock = false;
         state.heroFlashKind = "knock";
         state.heroFlash = 1.15;
@@ -1430,6 +1435,8 @@
     heroUltTimers.forEach((id) => clearTimeout(id));
     heroUltTimers = [];
     music.stopHeroTimers?.();
+    // Cancelled knock timers must not leave heroes permanently unclickable
+    for (let i = 0; i < heroSlots.length; i++) heroSlots[i]._pendingKnock = false;
   }
 
   function fillAllHeroesWave(onDone) {
@@ -1461,6 +1468,7 @@
         box.legend = legend;
         box.aspect = legend.aspect || 0.92;
         box.cracked = false;
+        box._pendingKnock = false;
         box.placeScale = 0.14;
         box.noteFlash = 1.0;
         box.sprite.material.map = getHeroTexture(legend);
@@ -1594,7 +1602,11 @@
                   target._pendingKnock = true;
                   const boxDelay = gun === "kraber" ? 230 : 195;
                   heroUltTimers.push(setTimeout(() => {
-                    if (!state.heroUltRunning || state.mode !== "hero" || target._shotGen !== boxGen || target.kind !== "hero") return;
+                    if (target._shotGen !== boxGen) return; // a newer shot owns the pending state
+                    if (!state.heroUltRunning || state.mode !== "hero" || target.kind !== "hero") {
+                      target._pendingKnock = false;
+                      return;
+                    }
                     target._pendingKnock = false;
                     target.kind = "box";
                     target.cracked = false;

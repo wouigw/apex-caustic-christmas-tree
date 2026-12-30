@@ -245,12 +245,13 @@
     setPaused(isPaused) {
       this.paused = Boolean(isPaused);
       if (this.paused) {
-        // Stop the BGM scheduler and pending hero SFX timers so a paused wallpaper does no work
+        // Stop the BGM scheduler so a paused wallpaper does no work.
+        // Pending hero SFX timers are intentionally kept: WE defers timers while paused and their
+        // callbacks (onKnock) must still complete after resume.
         if (this.timerId) {
           clearInterval(this.timerId);
           this.timerId = null;
         }
-        this.stopHeroTimers();
         if (this.chorusAudio) {
           try { this.chorusAudio.pause(); } catch (_) {}
         }
