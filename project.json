@@ -1,0 +1,213 @@
+{
+	"contentrating" : "Everyone",
+	"description" : "非官方粉丝同人作品（Unofficial fan-made wallpaper），基于 Three.js + Web Audio 的离线互动 3D 圣诞树。\n\n☢ 毒气屁男模式：16 个诺克斯毒气罐挂满极光圣诞树，点击屁罐喷气放毒，点击底部侵蚀大招图标放绝招，让全树屁罐合唱《铃儿响叮当》。\n🎯 英雄模式：28 位 Apex 英雄随机挂在树上，点击英雄开枪碎甲/击倒变死亡盒，点击底部「挂！」绝招图标挂满全员并用枪声演奏《铃儿响叮当》。\n\n桌面操作：拖拽旋转视角；点击树上屁罐/英雄互动；鼠标移近按钮区域唤出按钮组，点击猛转、放毒气、放绝招。\n模式、静音、BGM 开关/音量、音效音量、毒气浓度、画面缩放、画质、按钮位置/自动隐藏/大小均可在 Wallpaper Engine 右侧「属性」面板实时调整；帧率跟随 Wallpaper Engine 的 FPS 设置。\n\nUnofficial fan-made interactive 3D Christmas tree wallpaper (Three.js + Web Audio, fully offline). Caustic mode: 16 Nox gas traps with gas puffs, click-to-pop and a Jingle Bells chorus ultimate. Hero mode: 28 Apex Legends heroes that get shot into death boxes, with a full-roster \"Gua!\" ultimate. Drag to rotate, click ornaments to interact, and hover the dock to reveal the controls. Mode, mute, BGM switch/volume, SFX volume, gas density, zoom, quality and dock position/auto-hide/size are adjustable in the Wallpaper Engine properties panel.",
+	"file" : "index.html",
+	"general" : 
+	{
+		"properties" : 
+		{
+			"bgm" : 
+			{
+				"index" : 2,
+				"order" : 102,
+				"text" : "BGM 开关",
+				"type" : "bool",
+				"value" : true
+			},
+			"dockanchor" : 
+			{
+				"index" : 8,
+				"options" : 
+				[
+					{
+						"label" : "左上角",
+						"value" : "topleft"
+					},
+					{
+						"label" : "右上角",
+						"value" : "topright"
+					},
+					{
+						"label" : "左下角",
+						"value" : "bottomleft"
+					},
+					{
+						"label" : "右下角",
+						"value" : "bottomright"
+					},
+					{
+						"label" : "顶部居中",
+						"value" : "topcenter"
+					},
+					{
+						"label" : "底部居中",
+						"value" : "bottomcenter"
+					}
+				],
+				"order" : 108,
+				"text" : "按钮位置",
+				"type" : "combo",
+				"value" : "topcenter"
+			},
+			"dockautohide" : 
+			{
+				"index" : 9,
+				"order" : 109,
+				"text" : "按钮自动隐藏",
+				"type" : "bool",
+				"value" : true
+			},
+			"docksize" : 
+			{
+				"index" : 12,
+				"max" : 200,
+				"min" : 60,
+				"order" : 112,
+				"text" : "按钮大小",
+				"type" : "slider",
+				"value" : 100
+			},
+			"dockx" : 
+			{
+				"index" : 10,
+				"max" : 1600,
+				"min" : 0,
+				"order" : 110,
+				"text" : "水平边距",
+				"type" : "slider",
+				"value" : 24
+			},
+			"docky" : 
+			{
+				"index" : 11,
+				"max" : 1600,
+				"min" : 0,
+				"order" : 111,
+				"text" : "垂直边距",
+				"type" : "slider",
+				"value" : 24
+			},
+			"gasdensity" : 
+			{
+				"index" : 5,
+				"options" : 
+				[
+					{
+						"label" : "清淡",
+						"value" : "light"
+					},
+					{
+						"label" : "普通",
+						"value" : "normal"
+					},
+					{
+						"label" : "浓郁",
+						"value" : "heavy"
+					}
+				],
+				"order" : 105,
+				"text" : "毒气浓度",
+				"type" : "combo",
+				"value" : "normal"
+			},
+			"mode" : 
+			{
+				"index" : 0,
+				"options" : 
+				[
+					{
+						"label" : "☢ 毒气屁男",
+						"value" : "caustic"
+					},
+					{
+						"label" : "🎯 英雄模式",
+						"value" : "hero"
+					}
+				],
+				"order" : 100,
+				"text" : "默认模式",
+				"type" : "combo",
+				"value" : "caustic"
+			},
+			"musicvolume" : 
+			{
+				"index" : 3,
+				"max" : 100,
+				"min" : 0,
+				"order" : 103,
+				"text" : "BGM 音量",
+				"type" : "slider",
+				"value" : 72
+			},
+			"muted" : 
+			{
+				"index" : 1,
+				"order" : 101,
+				"text" : "静音",
+				"type" : "bool",
+				"value" : false
+			},
+			"quality" : 
+			{
+				"index" : 7,
+				"options" : 
+				[
+					{
+						"label" : "高",
+						"value" : "high"
+					},
+					{
+						"label" : "中",
+						"value" : "medium"
+					},
+					{
+						"label" : "低",
+						"value" : "low"
+					}
+				],
+				"order" : 107,
+				"text" : "画质",
+				"type" : "combo",
+				"value" : "medium"
+			},
+			"schemecolor" : 
+			{
+				"order" : 0,
+				"text" : "ui_browse_properties_scheme_color",
+				"type" : "color",
+				"value" : "0 0 0"
+			},
+			"sfxvolume" : 
+			{
+				"index" : 4,
+				"max" : 100,
+				"min" : 0,
+				"order" : 104,
+				"text" : "音效音量",
+				"type" : "slider",
+				"value" : 90
+			},
+			"zoom" : 
+			{
+				"index" : 6,
+				"max" : 150,
+				"min" : 50,
+				"order" : 106,
+				"text" : "画面缩放",
+				"type" : "slider",
+				"value" : 100
+			}
+		}
+	},
+	"preview" : "preview.jpg",
+	"ratingsex" : "none",
+	"ratingviolence" : "none",
+	"snapshotformat" : -1,
+	"snapshotoverlay" : "",
+	"tags" : [ "Game" ],
+	"title" : "Apex圣诞树(apex-christmas-tree)",
+	"type" : "web",
+	"version" : 1,
+	"workshopid" : "3866300456",
+	"workshopurl" : "steam://url/CommunityFilePage/3866300456"
+}

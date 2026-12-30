@@ -65,6 +65,8 @@
 
 ## Wallpaper Engine 桌面壁纸
 
+> 已发布到 Steam 创意工坊（Workshop ID `3866300456`）：https://steamcommunity.com/sharedfiles/filedetails/?id=3866300456
+
 本项目可直接作为 **Wallpaper Engine 的「网页（Web）」类型壁纸** 使用，桌面环境下会自动适配：
 
 - **原生桌面外观**：在 Wallpaper Engine 中会自动隐藏左上角标题徽章、顶部模式切换和页内设置面板，设置全部移到 WE 右侧「属性」面板。
@@ -90,6 +92,7 @@
 | 按钮大小 | 滑块 60–200 | 100 | 以锚点为原点整体缩放 |
 
 ### 本地 Wallpaper Engine 项目
+- `wallpaper` 分支内置完整 WE 工程文件：`project.json`（用户属性 + 工坊信息）、`preview.jpg`（1024×1024）、`preview.gif`（256×256 动态），与 `projects\myprojects\Apex圣诞树(apex-christmas-tree)` 保持同步。
 - 项目目录：`...\Steam\steamapps\common\wallpaper_engine\projects\myprojects\Apex圣诞树(apex-christmas-tree)`
 - 导入/更新：在 WE 编辑器中导入**仅含运行文件**的目录（`index.html`、`*.js`、`style.css`、`vendor/`、`audio/`、`assets/`），不要把仓库根目录直接拖入（会连带 `封面/`、`README.md`）；`project.json` 由 WE 生成，属性改动需在编辑器关闭时修改并重启 WE。
 - 发布：编辑器菜单 `Workshop > Share Wallpaper on Workshop`（只能在 WE 编辑器内发布，不可用脚本上传）；预览图可用 `preview.jpg`（1024×1024）或 `preview.gif`（256×256 动态，<500 KB）。
@@ -98,6 +101,9 @@
 
 ```text
 .
+├── project.json        # Wallpaper Engine 工程文件（用户属性、工坊 ID，由 WE 维护）
+├── preview.jpg         # 创意工坊预览图（1024×1024）
+├── preview.gif         # 创意工坊动态预览图（256×256，16 帧）
 ├── index.html          # 页面入口、模式切换与控制栏（含 [Z] 大招图标）
 ├── style.css           # 玻璃态 HUD、大招脉冲动画与边缘毒气晕影样式
 ├── app.js              # Three.js 3D 场景、钟摆甩动物理、毒气粒子、英雄/盒子玩法与绝招编排
